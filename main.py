@@ -18,7 +18,7 @@ from google.genai import types
 load_dotenv()
 
 ROOT = Path(__file__).resolve().parent
-DOCS_DIR = Path(os.getenv("EIS_DOCS_DIR", str(ROOT / "Database")))
+DOCS_DIR = Path(os.getenv("EIS_DOCS_DIR", str(ROOT)))
 INDEX_DIR = Path(os.getenv("EIS_INDEX_DIR", str(ROOT / "index_store")))
 INDEX_DIR.mkdir(parents=True, exist_ok=True)
 
