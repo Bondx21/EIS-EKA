@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+pypdf
+sentence-transformers
+numpy
+openai
+python-dotenv
