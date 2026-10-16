@@ -164,6 +164,10 @@ def embed_texts(texts, task_type):
 
 def rebuild_index():
     global chunks, vectors
+    
+    print(f"PDF directory: {DOCS_DIR.resolve()}")
+    print(f"PDF directory exists: {DOCS_DIR.exists()}")
+    print(f"PDF files found: {len(list(DOCS_DIR.glob('*.pdf')))}")
 
     require_client()
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
