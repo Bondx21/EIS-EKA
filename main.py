@@ -517,3 +517,17 @@ Return only the corrected answer.
             answer = repaired_answer
             cited_ids = repaired_ids
 
+
+    except Exception as exc:
+        print(f"Gemini generation error: {exc}")
+
+        return ChatResponse(
+            answer=(
+                "I retrieved potentially relevant company passages, "
+                "but the language model could not complete the answer. "
+                "Please review the source passages below."
+            ),
+            grounded=False,
+            refusal_reason="llm_error",
+            sources=sources,
+        )
