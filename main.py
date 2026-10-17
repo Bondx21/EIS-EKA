@@ -451,50 +451,69 @@ Evidence:
         if not answer:
             raise RuntimeError("The language model returned an empty answer")
 
-        cited_ids = set(re.findall(r"\[(S\d+)\]", answer))
+        
+        # Validate citations and allow one controlled correction.
         valid_ids = {f"S{i}" for i in range(1, len(sources) + 1)}
+        cited_ids = set(re.findall(r"\[(S\d+)\]", answer))
 
         if not cited_ids or not cited_ids.issubset(valid_ids):
-            return ChatResponse(
-                answer=(
-                    "I couldn't verify the generated answer against "
-                    "the retrieved source references. Please review "
-                    "the passages below."
+            repair_prompt = f"""
+You are correcting citations in an answer for an internal
+company knowledge assistant.
+
+Use only the authorized evidence below.
+Preserve only claims directly supported by that evidence.
+Add citations in the exact format [S1], [S2], etc.
+Use only the listed valid source IDs.
+Do not invent source IDs or facts.
+If the evidence cannot support an answer, return exactly:
+I couldn't find sufficient information in the authorized
+company documents to answer this question.
+
+Question:
+{req.question}
+
+Valid source IDs:
+{", ".join(sorted(valid_ids))}
+
+Authorized evidence:
+{chr(10).join(evidence)}
+
+Original answer:
+{answer}
+
+Return only the corrected answer.
+"""
+
+            repair_result = api.models.generate_content(
+                model=GENERATION_MODEL,
+                contents=repair_prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0,
                 ),
-                grounded=False,
-                refusal_reason="missing_or_invalid_citations",
-                sources=sources,
             )
 
-        if re.search(
-            r"cannot find sufficient authorized information|"
-            r"couldn't find enough relevant information",
-            answer,
-            re.IGNORECASE,
-        ):
-            return ChatResponse(
-                answer=answer,
-                grounded=False,
-                refusal_reason="insufficient_generation_evidence",
-                sources=sources,
+            repaired_answer = (repair_result.text or "").strip()
+            repaired_ids = set(
+                re.findall(r"\[(S\d+)\]", repaired_answer)
             )
 
-        return ChatResponse(
-            answer=answer,
-            grounded=True,
-            sources=sources,
-        )
+            if (
+                not repaired_answer
+                or not repaired_ids
+                or not repaired_ids.issubset(valid_ids)
+            ):
+                return ChatResponse(
+                    answer=(
+                        "I couldn't verify the generated answer against "
+                        "the retrieved source references. Please review "
+                        "the passages below."
+                    ),
+                    grounded=False,
+                    refusal_reason="missing_or_invalid_citations",
+                    sources=sources,
+                )
 
-    except Exception as exc:
-        print(f"Gemini generation error: {exc}")
+            answer = repaired_answer
+            cited_ids = repaired_ids
 
-        return ChatResponse(
-            answer=(
-                "I retrieved potentially relevant company passages, "
-                "but the language model could not complete the answer. "
-                "Please review the source passages below."
-            ),
-            grounded=False,
-            refusal_reason="llm_error",
-            sources=sources,
-        )
