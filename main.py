@@ -59,19 +59,6 @@ app.add_middleware(
     allow_headers=["*"],
 ) 
 
-@app.middleware("http")
-async def ensure_vibecode_cors_header(request, call_next):
-    response = await call_next(request)
-
-    origin = request.headers.get("origin")
-    allowed_origin = "https://xcircqcoiauj.dev.vibecode.run"
-
-    if origin == allowed_origin:
-        response.headers["Access-Control-Allow-Origin"] = allowed_origin
-        response.headers["Vary"] = "Origin"
-
-    return response
-
 chunks = []
 vectors = None
 
