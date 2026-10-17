@@ -352,7 +352,7 @@ def chat(req: ChatRequest):
                 "version", "Unspecified in source document"
             ),
             relevance=round(score, 4),
-            excerpt=item["text"][:600],
+            excerpt=item["text"],
         ))
 
     if not sources:
