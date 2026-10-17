@@ -497,6 +497,11 @@ Return only the corrected answer.
             repaired_ids = set(
                 re.findall(r"\[(S\d+)\]", repaired_answer)
             )
+            
+            print("Citation debug - original IDs:", cited_ids)
+            print("Citation debug - valid IDs:", valid_ids)
+            print("Citation debug - repaired IDs:", repaired_ids)
+            print("Citation debug - repaired answer:", repaired_answer[:500])
 
             if (
                 not repaired_answer
