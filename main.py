@@ -457,24 +457,21 @@ Evidence:
         cited_ids = set(re.findall(r"\[(S\d+)\]", answer))
 
         if not cited_ids or not cited_ids.issubset(valid_ids):
-            repair_prompt = f"""
-You are correcting citations in an answer for an internal
-company knowledge assistant.
+repair_prompt = f"""
+You are a citation repair system.
 
-Use only the authorized evidence below.
-Preserve only claims directly supported by that evidence.
-Add citations in the exact format [S1], [S2], etc.
-Use only the listed valid source IDs.
-Do not invent source IDs or facts.
-If the evidence cannot support an answer, return exactly:
-I couldn't find sufficient information in the authorized
-company documents to answer this question.
+Rewrite the original answer using ONLY the authorized evidence.
+Do not add facts that are not explicitly supported by the evidence.
+Keep the answer concise and directly answer the question.
+
+Every factual claim must have at least one citation in this
+exact format: [S1] or [S2].
+
+Available source IDs:
+{", ".join(sorted(valid_ids))}
 
 Question:
 {req.question}
-
-Valid source IDs:
-{", ".join(sorted(valid_ids))}
 
 Authorized evidence:
 {chr(10).join(evidence)}
@@ -482,7 +479,12 @@ Authorized evidence:
 Original answer:
 {answer}
 
-Return only the corrected answer.
+Return ONLY the corrected answer.
+Do not use Markdown code fences.
+Do not invent source IDs.
+If the evidence cannot answer the question, return exactly:
+I couldn't find sufficient information in the authorized
+company documents to answer this question.
 """
 
             repair_result = api.models.generate_content(
@@ -523,18 +525,19 @@ Return only the corrected answer.
             cited_ids = repaired_ids
 
     
-        if re.search(
-            r"cannot find sufficient authorized information|"
-            r"couldn't find enough relevant information",
-            answer,
-            re.IGNORECASE,
-        ):
-            return ChatResponse(
-                answer=answer,
-                grounded=False,
-                refusal_reason="insufficient_generation_evidence",
-                sources=sources,
-            )
+if re.search(
+    r"couldn't find sufficient information|"
+    r"cannot find sufficient authorized information|"
+    r"couldn't find enough relevant information",
+    answer,
+    re.IGNORECASE,
+):
+    return ChatResponse(
+        answer=answer,
+        grounded=False,
+        refusal_reason="insufficient_generation_evidence",
+        sources=sources,
+    )
 
         return ChatResponse(
             answer=answer,
