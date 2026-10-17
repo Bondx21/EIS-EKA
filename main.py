@@ -524,27 +524,25 @@ company documents to answer this question.
             answer = repaired_answer
             cited_ids = repaired_ids
 
-    
-if re.search(
-    r"couldn't find sufficient information|"
-    r"cannot find sufficient authorized information|"
-    r"couldn't find enough relevant information",
-    answer,
-    re.IGNORECASE,
-):
-    return ChatResponse(
-        answer=answer,
-        grounded=False,
-        refusal_reason="insufficient_generation_evidence",
-        sources=sources,
-    )
+        if re.search(
+            r"couldn't find sufficient information|"
+            r"cannot find sufficient authorized information|"
+            r"couldn't find enough relevant information",
+            answer,
+            re.IGNORECASE,
+        ):
+            return ChatResponse(
+                answer=answer,
+                grounded=False,
+                refusal_reason="insufficient_generation_evidence",
+                sources=sources,
+            )
 
         return ChatResponse(
             answer=answer,
             grounded=True,
             sources=sources,
         )
-
 
     except Exception as exc:
         print(f"Gemini generation error: {exc}")
