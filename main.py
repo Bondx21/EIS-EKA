@@ -457,7 +457,7 @@ Evidence:
         cited_ids = set(re.findall(r"\[(S\d+)\]", answer))
 
         if not cited_ids or not cited_ids.issubset(valid_ids):
-repair_prompt = f"""
+            repair_prompt = f"""
 You are a citation repair system.
 
 Rewrite the original answer using ONLY the authorized evidence.
