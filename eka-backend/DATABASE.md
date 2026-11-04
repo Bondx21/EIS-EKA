@@ -1,0 +1,66 @@
+# Durable EKA knowledge storage
+
+`knowledge_store.py` stores complete source bytes, provenance, extracted chunks,
+normalized embedding vectors and operational admin audit events in one SQLite
+database. It uses WAL mode, foreign keys, parameterized SQL and full synchronous
+transactions. No external database service or SQLite vector extension is required.
+
+Set `EIS_DATABASE_PATH` to a location on the host's persistent disk, for example
+`/var/data/eka/knowledge.sqlite3`. A database file on Render's ephemeral filesystem
+can disappear after redeployment; adding SQLite alone does not make that storage
+persistent. This release is intended for one backend instance. Multiple instances
+need shared database/storage and distributed session/index coordination.
+
+Source provenance includes title, company, official reference URL, publication
+date, retrieval date, source SHA-256 and corpus classification. The classifications
+are `public_company_reference`, `admin_upload`, and `legacy_import`. Public company
+reference material is distinguishable from internal documents supplied by an
+administrator. It must not be presented as a company's private policy database.
+
+An indexed source is committed with its source bytes, chunks, vectors and audit
+event in one transaction. Failed vector validation or any transaction error rolls
+the entire write back. A registered import can have `pending` status; it becomes
+indexed only after embedding and index replacement succeed. Changing the embedding
+model/dimensions invalidates the cached snapshot; the API rebuilds from stored
+source bytes. Original PDFs/owned text imports and the old index can be migrated
+without making unrelated files in the backend folder eligible for retrieval.
+
+Audit records contain time, actor, event code, outcome, document name and approved
+counts/reason codes. They exclude passwords, tokens, source text and arbitrary
+error bodies. Access to audit API endpoints must remain admin-protected.
+
+## Inspect and back up
+
+From the backend folder:
+
+```sh
+python manage_database.py --database /var/data/eka/knowledge.sqlite3 inspect
+python manage_database.py --database /var/data/eka/knowledge.sqlite3 audit --limit 20
+python manage_database.py --database /var/data/eka/knowledge.sqlite3 backup /var/data/eka/backups/knowledge-2026-11-04.sqlite3
+```
+
+The backup destination must be a new file; it never overwrites a backup or the
+active database. SQLite's online backup API produces a coherent standalone file,
+including current WAL changes. Copy the backup off the host and retain a recovery
+copy before redeploying. Restore by stopping the backend, configuring a restored
+copy as `EIS_DATABASE_PATH`, and restarting. Do not copy an actively changing main
+database file by itself while omitting its WAL.
+
+## Database API
+
+- `store_source_unindexed(source, actor)`: register source bytes with `pending` status.
+- `append_source(source, chunks, vectors, model, dim, actor)`: atomic indexed source.
+- `replace_snapshot(sources, chunks, vectors, model, dim, actor)`: atomic import/migration.
+- `replace_index(chunks, vectors, model, dim, actor)`: re-embed existing stored sources.
+- `load_sources()`: complete source records for rebuilding.
+- `load_snapshot(model, dim)`: consistent chunks/float32 rows, or `None` for stale/invalid indexes.
+- `catalogue()`, `counts()`: observed database metadata/counts.
+- `audit_event(...)`, `recent_audit(limit)`: operational records without credential/body fields.
+- `backup(destination)`: coherent standalone SQLite backup.
+
+The module and its tests use Python's standard library. Run the independent storage
+checks with:
+
+```sh
+python -m unittest discover -s tests -p test_knowledge_store.py -v
+```
