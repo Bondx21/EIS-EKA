@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="570" height="150" viewBox="0 0 570 150" role="img" aria-labelledby="title">
+  <title id="title">EKA — Enterprise Knowledge Assistant</title>
+  <rect width="570" height="150" rx="20" fill="#141416"/>
+  <g transform="translate(25 35) scale(2)"><path d="M10 1h20a9 9 0 0 1 9 9v20a9 9 0 0 1-9 9H10a9 9 0 0 1-9-9V10a9 9 0 0 1 9-9Z" fill="#d1d1d6"/><g fill="none" stroke="#242426" stroke-width="2.6" stroke-linecap="square"><path d="M9 12h10M9 20h8M9 28h10M9 12v16"/><path d="M23 12v16M31 12l-8 8 8 8M23 20h8"/></g><path d="M19 12h4M17 20h6M19 28h4" fill="none" stroke="#52525b" stroke-width="1.2"/><circle cx="31" cy="20" r="2.2" fill="#242426"/></g>
+  <text x="132" y="78" fill="#f4f4f5" font-family="Segoe UI,Arial,sans-serif" font-size="47" font-weight="700" letter-spacing="6">EKA</text>
+  <text x="134" y="108" fill="#b0b0b8" font-family="Segoe UI,Arial,sans-serif" font-size="14" letter-spacing=".7">Enterprise Knowledge Assistant</text>
+</svg>
