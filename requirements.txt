@@ -1,6 +1,0 @@
-fastapi
-uvicorn[standard]
-pypdf
-numpy
-python-dotenv
-google-genai
