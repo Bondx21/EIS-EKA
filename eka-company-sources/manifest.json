@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "name": "Toyota public manufacturing reference pack",
+  "company": "Toyota Motor Corporation",
+  "retrieved_at": "2026-11-04",
+  "corpus_type": "public_company_reference",
+  "scope": "Public Toyota Motor Corporation manufacturing philosophy, supplier sustainability, procurement and workplace well-being. This is educational reference material, not an authorized internal Toyota employee knowledge base.",
+  "sources": [
+    {
+      "file": "toyota-production-system-public-brief.txt",
+      "document": "toyota-production-system-public-brief.txt",
+      "title": "Toyota Production System",
+      "company": "Toyota Motor Corporation",
+      "source_url": "https://global.toyota/en/company/vision-and-philosophy/production-system/",
+      "published_at": null,
+      "version": "Official webpage retrieved 2026-11-04",
+      "corpus_type": "public_company_reference",
+      "media_type": "text/plain",
+      "content_kind": "curated_public_summary",
+      "coverage": [
+        "TPS",
+        "jidoka",
+        "Just-in-Time",
+        "andon",
+        "kaizen",
+        "replenishment"
+      ],
+      "suggested_questions": [
+        "What are Toyota's two TPS pillars?",
+        "What happens when Toyota detects an abnormality?",
+        "Does Toyota Just-in-Time mean zero inventory?"
+      ],
+      "sha256": "aa5483665e5e0236a3def7a97b81c1710be54cf6a0d942cd01f494a950f996ee",
+      "bytes": 1178
+    },
+    {
+      "file": "toyota-supplier-sustainability-2021.pdf",
+      "document": "toyota-supplier-sustainability-2021.pdf",
+      "title": "Toyota Supplier Sustainability Guidelines",
+      "company": "Toyota Motor Corporation",
+      "source_url": "https://global.toyota/pages/global_toyota/sustainability/esg/supplier_csr_en.pdf",
+      "published_at": "2021-11",
+      "version": "November 2021",
+      "corpus_type": "public_company_reference",
+      "media_type": "application/pdf",
+      "content_kind": "official_public_document",
+      "pages": 9,
+      "coverage": [
+        "supplier expectations",
+        "quality",
+        "delivery",
+        "confidential information",
+        "labor and human rights",
+        "health and safety",
+        "environment",
+        "supplier compliance"
+      ],
+      "suggested_questions": [
+        "What five expectations does Toyota set for suppliers?",
+        "How should suppliers handle confidential information?",
+        "What should a supplier do if these guidelines are violated?"
+      ],
+      "sha256": "0b93802195b5120c07ef9751a3732d288de0ec9103242f094b5d1345e8932a88",
+      "bytes": 797383,
+      "extracted_characters": 17350
+    },
+    {
+      "file": "toyota-green-procurement-2026.pdf",
+      "document": "toyota-green-procurement-2026.pdf",
+      "title": "Toyota Green Procurement Guidelines",
+      "company": "Toyota Motor Corporation",
+      "source_url": "https://global.toyota/pages/global_toyota/sustainability/esg/toyota_green_procurement_guidelines_en.pdf",
+      "published_at": "2026-01",
+      "version": "January 2026",
+      "corpus_type": "public_company_reference",
+      "media_type": "application/pdf",
+      "content_kind": "official_public_document",
+      "pages": 24,
+      "coverage": [
+        "carbon neutrality",
+        "circular economy",
+        "nature positive",
+        "environmental management",
+        "water",
+        "circular design",
+        "chemical substances"
+      ],
+      "suggested_questions": [
+        "What environmental pillars are in Toyota's January 2026 procurement guidelines?",
+        "What water measures does Toyota ask business partners to take?",
+        "What does Toyota ask suppliers to consider in circular product design?"
+      ],
+      "sha256": "ec9940036b94884c01b9392ce6262f7e544c7f35576c3439f8cfccb3a7ed575b",
+      "bytes": 958033,
+      "extracted_characters": 41648
+    },
+    {
+      "file": "toyota-health-safety-public-brief.txt",
+      "document": "toyota-health-safety-public-brief.txt",
+      "title": "Toyota Health and Safety",
+      "company": "Toyota Motor Corporation",
+      "source_url": "https://global.toyota/en/sustainability/esg/health-safety/",
+      "published_at": null,
+      "version": "Official webpage retrieved 2026-11-04",
+      "corpus_type": "public_company_reference",
+      "media_type": "text/plain",
+      "content_kind": "curated_public_summary",
+      "coverage": [
+        "employees and contractors",
+        "physical and mental health",
+        "risk anticipation",
+        "safety culture"
+      ],
+      "suggested_questions": [
+        "Do Toyota's on-site safety initiatives cover contractors?",
+        "What does Toyota aim to improve through its health and safety culture?"
+      ],
+      "sha256": "a7460ef4923c06ef45e1b57090058991add713cf59c00e1aef8206020cf314d1",
+      "bytes": 934
+    }
+  ],
+  "boundaries": [
+    "Do not treat this public reference pack as internal authorization or a Toyota affiliation.",
+    "Company-specific facts must remain attributed to Toyota Motor Corporation.",
+    "No actual site-specific breakdown SOP, task-specific PPE matrix, employee records, inventory transactions or emergency contacts are supplied.",
+    "A source version is historical evidence; the live official webpage/PDF URL may be revised later.",
+    "Original PDF rights remain with Toyota. Retain attribution and consult the source publisher's terms for reuse outside this personal educational project."
+  ]
+}

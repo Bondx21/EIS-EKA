@@ -1,0 +1,14 @@
+Toyota Production System — curated public-source brief
+Company: Toyota Motor Corporation
+Source: https://global.toyota/en/company/vision-and-philosophy/production-system/
+Source type: Curated summary of Toyota's official public webpage; not an internal procedure.
+Retrieved: 2026-11-04. The webpage does not state a publication date.
+
+TPS purpose and pillars
+Toyota describes TPS as reducing waste and lead time while making work easier and delivering quality vehicles affordably and promptly. Its two pillars are jidoka and Just-in-Time.
+
+Jidoka and abnormalities
+Jidoka adds human judgement to automation. Equipment can stop when an abnormality occurs; an operator can also stop the line. The andon display signals the problem. This helps stop defects from proceeding and makes their causes visible. Toyota links jidoka to manual understanding of work and repeated kaizen improvements.
+
+Just-in-Time and replenishment
+Just-in-Time synchronizes production around customer demand. Toyota keeps minimal parts ready and replaces what the next process withdraws. It does not mean keeping zero inventory. Production follows sales pace without holding up materials or information.

@@ -1,0 +1,80 @@
+{
+  "method": "BM25 with per-passage titles; no model or semantic embeddings",
+  "passages": 66,
+  "answerable_cases": 14,
+  "expected_page_at_5": 14,
+  "complete_evidence_at_5": 14,
+  "results": [
+    {
+      "id": "tps-pillars",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "jidoka-stop",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "andon-role",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "jit-inventory",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "supplier-expectations",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "supplier-confidentiality",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "supplier-safety",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "supplier-violation",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "green-pillars",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "green-plan-start",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "green-circular-design",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "green-water-actions",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "health-contractors",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    },
+    {
+      "id": "health-commitment-year",
+      "expected_page_at_5": true,
+      "missing_terms_at_5": []
+    }
+  ],
+  "limitations": "Retrieval recall is not Gemini answer accuracy. Four unanswerable cases require evidence refusal and are not counted as retrieval successes."
+}
