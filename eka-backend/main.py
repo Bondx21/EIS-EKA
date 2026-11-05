@@ -25,7 +25,7 @@ from google import genai
 from google.genai import types
 from admin_security import AdminAuth, ReaderAuth, SourceBodyGuard, AdminNoStore
 from knowledge_store import KnowledgeStore, SourceRecord, DuplicateSourceError
-from retrieval import normalise, split_passages, hybrid_rank, source_questions, question_context
+from retrieval import normalise, split_passages, hybrid_rank, lexical_rank, source_questions, question_context
 from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
@@ -59,6 +59,10 @@ client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(tim
 store = KnowledgeStore(DATABASE_PATH)
 chunks, vectors = [], None
 index_error = False
+INDEX_RETRY_SECONDS = 60
+index_retry_at = 0.0
+index_failure_code = None
+plain_cache_key, plain_cache_chunks = None, []
 
 app = FastAPI(title="EKA — Enterprise Knowledge Assistant", version="4.0.0")
 admin_auth = AdminAuth()
@@ -94,7 +98,7 @@ class Source(BaseModel):
     page: int
     section: str
     version: str
-    relevance: float
+    relevance: Optional[float]
     excerpt: str
     title: Optional[str] = None
     company: Optional[str] = None
@@ -115,6 +119,7 @@ class ChatResponse(BaseModel):
     service_error: Optional[str] = None
     model_used: Optional[str] = None
     validation_error: Optional[str] = None
+    retrieval_mode: Optional[str] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -268,7 +273,7 @@ def import_starter_sources():
             pass
 
 def rebuild_index():
-    global chunks, vectors, index_error
+    global chunks, vectors, index_error, index_retry_at, index_failure_code
     with INDEX_LOCK:
         records = store.load_sources()
         new_chunks = [chunk for source in records for chunk in record_chunks(source)]
@@ -276,27 +281,54 @@ def rebuild_index():
         validate_vectors(new_vectors, len(new_chunks))
         store.replace_index(new_chunks, new_vectors.tolist(), EMBEDDING_MODEL, EMBEDDING_DIM, actor="indexer")
         chunks, vectors, index_error = new_chunks, new_vectors, False
+        index_retry_at, index_failure_code = 0.0, None
         return len(chunks)
 
 def ensure_index():
-    global chunks, vectors, index_error
+    global chunks, vectors, index_error, index_retry_at, index_failure_code
     with INDEX_LOCK:
         snapshot = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM)
         if snapshot is not None:
             chunks, rows = snapshot
             vectors = np.asarray(rows, dtype=np.float32).reshape((-1, EMBEDDING_DIM))
             index_error = False
+            index_retry_at, index_failure_code = 0.0, None
             return
+        if time.monotonic() < index_retry_at:
+            raise RuntimeError('Index retry cooldown is active')
         try:
             rebuild_index()
-        except Exception:
+        except Exception as error:
             index_error = True
+            index_failure_code = diagnostic('document_index', error, EMBEDDING_MODEL)
+            index_retry_at = time.monotonic() + INDEX_RETRY_SECONDS
             raise
 
 def index_snapshot():
     with INDEX_LOCK:
         ensure_index()
         return chunks, vectors
+
+
+def saved_passages():
+    """Cache real passages from authoritative bytes, independent of embeddings."""
+    global plain_cache_key, plain_cache_chunks
+    with INDEX_LOCK:
+        catalogue = store.catalogue()
+        key = tuple((item['document'], item['sha256'], item['title'], item['company'],
+                     item['source_url'], item['published_at'], item['corpus_type'],
+                     tuple(item['department_ids']), item['visibility']) for item in catalogue)
+        if key != plain_cache_key:
+            actual = [chunk for source in store.load_sources() for chunk in record_chunks(source)]
+            plain_cache_key, plain_cache_chunks = key, actual
+        return plain_cache_chunks
+
+
+def retrieval_snapshot():
+    try:
+        return index_snapshot()
+    except Exception:
+        return saved_passages(), None
 
 def ingest_source(title, extension, data, pages, actor=None, company=None, department_ids=None, visibility='private'):
     global chunks, vectors
@@ -481,12 +513,20 @@ def documents(department: Optional[str] = None, principal=Depends(require_knowle
         item['accessible'] = True
     # Metadata browsing must still work when Gemini is not configured or indexing is pending.
     compatible = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM) is not None
+    searchable = [item for item in saved_passages() if accessible_source(item, principal, selected_department)]
+    section_counts = {}
+    for item in searchable:
+        section_counts[item['source']] = section_counts.get(item['source'], 0) + 1
     if not compatible:
         for item in catalogue:
-            item["status"] = "pending"
-    indexed = [item for item in catalogue if item["status"] == "indexed"]
-    return {"documents": [item["document"] for item in indexed], "catalogue": catalogue,
-            "companies": sorted({item["company"] for item in indexed if item["company"]}),
+            item['sections'] = section_counts.get(item['document'], 0)
+            item["status"] = "searchable" if item['sections'] else "pending"
+    available = [item for item in catalogue if item['document'] in section_counts]
+    indexed = [item for item in catalogue if compatible and item["status"] == "indexed"]
+    mode = 'hybrid' if compatible else ('lexical' if searchable else 'unavailable')
+    return {"documents": [item["document"] for item in available], "catalogue": catalogue,
+            "companies": sorted({item["company"] for item in available if item["company"]}),
+            "retrieval_mode": mode, "searchable_sections": len(searchable), "searchable_documents": len(section_counts),
             "database": {"engine": "sqlite", "sources": len(catalogue), "chunks": sum(item['sections'] for item in indexed) if compatible else 0},
             'departments': [{'id': key, 'name': name} for key, name in DEPARTMENTS],
             'access': {'role': principal['role'], 'authenticated': principal['role'] != 'public',
@@ -506,10 +546,15 @@ def health(principal=Depends(require_knowledge_access)):
     compatible = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM) is not None
     catalogue = [item for item in store.catalogue() if accessible_source(item, principal)]
     indexed = [item for item in catalogue if compatible and item["status"] == "indexed"]
+    searchable = [item for item in saved_passages() if accessible_source(item, principal)]
+    searchable_documents = len({item['source'] for item in searchable})
     return {"status": "ok" if compatible else "index_pending",
             "indexed_sections": sum(item['sections'] for item in indexed) if compatible else 0,
             "documents": len(indexed), "embedding_model": EMBEDDING_MODEL, "generation_model": GENERATION_MODEL, 'kaizen_model': KAIZEN_MODEL, 'kaizen_research_provider': KAIZEN_RESEARCH_PROVIDER,
             "database": {"engine": "sqlite", "sources": len(catalogue)},
+            "retrieval_mode": 'hybrid' if compatible else ('lexical' if searchable else 'unavailable'),
+            "searchable_sections": len(searchable), "searchable_documents": searchable_documents,
+            "index_service_error": index_failure_code,
             "corpus_types": sorted({item["corpus_type"] for item in catalogue})}
 
 @app.post("/api/admin/reindex")
@@ -520,7 +565,7 @@ def admin_reindex(x_admin_key: Optional[str] = Header(default=None)):
     count = rebuild_index()
     return {"status": "reindexed", "indexed_sections": count, "documents": len(set(item["source"] for item in chunks))}
 
-def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None, validation_error=None, model_used=None):
+def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None, validation_error=None, model_used=None, retrieval_mode=None):
     messages = {
         "empty_knowledge_base": "There are no indexed sources yet. Ask an administrator to add documents.",
         "index_unavailable": "The source database is available, but its search index is not ready. Ask an administrator to check indexing and Gemini settings.",
@@ -533,7 +578,7 @@ def refusal(reason, sources=None, suggestions=None, company=None, department=Non
     return ChatResponse(answer=messages.get(reason, messages["insufficient_evidence"]), grounded=False,
                         refusal_reason=reason, sources=sources or [], suggested_questions=suggestions or [], scope=company,
                         department_scope=department, service_error=service_error,
-                        validation_error=validation_error, model_used=model_used)
+                        validation_error=validation_error, model_used=model_used, retrieval_mode=retrieval_mode)
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
@@ -541,26 +586,32 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
     department = department_scope(req.department)
     search_question, history = question_context(req.question, [item.model_dump() for item in req.history])
     try:
-        local_chunks, local_vectors = index_snapshot()
+        local_chunks, local_vectors = retrieval_snapshot()
     except Exception:
         return refusal("index_unavailable", company=company, department=department)
     eligible = [index for index, item in enumerate(local_chunks) if accessible_source(item, principal, department)]
     local_chunks = [local_chunks[index] for index in eligible]
-    local_vectors = local_vectors[eligible]
+    local_vectors = local_vectors[eligible] if local_vectors is not None else None
     if not local_chunks:
         return refusal("empty_knowledge_base", company=company, department=department)
     if company and not any((item.get("company") or "").casefold() == company.casefold() for item in local_chunks):
         return refusal("unknown_company", company=company, department=department)
-    try:
-        query = embed_texts([search_question], "RETRIEVAL_QUERY")[0]
-    except Exception as error:
-        return refusal("embedding_error", company=company, department=department, service_error=diagnostic('query_embedding', error, EMBEDDING_MODEL))
-    hits = hybrid_rank(search_question, local_chunks, local_vectors @ query, req.top_k or TOP_K, company, MIN_SCORE, department)
+    mode = 'lexical'
+    if local_vectors is not None:
+        try:
+            query = embed_texts([search_question], "RETRIEVAL_QUERY")[0]
+            hits = hybrid_rank(search_question, local_chunks, local_vectors @ query, req.top_k or TOP_K, company, MIN_SCORE, department)
+            mode = 'hybrid'
+        except Exception as error:
+            diagnostic('query_embedding', error, EMBEDDING_MODEL)
+            hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K, company, department)
+    else:
+        hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K, company, department)
     if not hits:
-        return refusal("insufficient_evidence", company=company, department=department)
+        return refusal("insufficient_evidence", company=company, department=department, retrieval_mode=mode)
     selected = [hit["chunk"] for hit in hits]
     sources = [Source(document=item["source"], page=item["page"], section=item["section"],
-        version=item.get("version") or "Publication date not provided", relevance=round(hit["semantic_score"], 4),
+        version=item.get("version") or "Publication date not provided", relevance=round(hit["semantic_score"], 4) if hit['semantic_score'] is not None else None,
         excerpt=item["text"], department_ids=list(item.get('department_ids') or ['general']), visibility=item.get('visibility', 'private'),
         **{key: item.get(key) for key in ("title", "company", "source_url", "published_at", "corpus_type")})
         for hit in hits for item in [hit["chunk"]]]
@@ -568,18 +619,18 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
     try:
         result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
     except Exception as error:
-        return refusal("generation_error", sources, suggestions, company, department, diagnostic('generation_failed', error, GENERATION_MODEL))
+        return refusal("generation_error", sources, suggestions, company, department, diagnostic('generation_failed', error, GENERATION_MODEL), retrieval_mode=mode)
     try:
         decision = validate_answer(result.text or "", selected, search_question)
     except (ValueError, TypeError) as error:
         reason = error.reason if isinstance(error, AnswerIntegrityError) else 'invalid_answer_json'
         print(json.dumps({'operation': 'answer_validation', 'reason': reason}))
         return refusal("invalid_evidence", sources, suggestions, company, department,
-                       validation_error=reason, model_used=model_used)
+                       validation_error=reason, model_used=model_used, retrieval_mode=mode)
     if not decision["supported"]:
-        return refusal("insufficient_evidence", sources, suggestions, company, department)
+        return refusal("insufficient_evidence", sources, suggestions, company, department, retrieval_mode=mode)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,
-                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used)
+                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode)
 
 
 def require_kaizen_budget(principal):
@@ -623,7 +674,7 @@ def kaizen(req: KaizenRequest, principal=Depends(require_knowledge_access)):
         result['department_scope'] = department
         return result
     try:
-        snapshot_chunks, _ = index_snapshot()
+        snapshot_chunks, snapshot_vectors = retrieval_snapshot()
     except Exception:
         result = run_kaizen(None, catalogue, [], company, req.question, history, KAIZEN_MODEL, research_mode=KAIZEN_RESEARCH_PROVIDER)
         result.update(status='error', refusal_reason='index_unavailable', department_scope=department,
@@ -643,6 +694,7 @@ def kaizen(req: KaizenRequest, principal=Depends(require_knowledge_access)):
         require_kaizen_budget(principal)
         result = run_kaizen(client, catalogue, scoped_chunks, company, req.question, history, KAIZEN_MODEL, research_mode=KAIZEN_RESEARCH_PROVIDER)
         result['department_scope'] = department
+        result['retrieval_mode'] = 'hybrid' if snapshot_vectors is not None else 'lexical'
         return result
     finally:
         KAIZEN_CONCURRENCY.release()

@@ -150,7 +150,8 @@ export default function App() {
   }
   const connected=health.state==='ok'&&health.base===apiBase
   const checking=health.state==='checking'&&health.base===apiBase
-  const indexPending=connected&&health.data?.status==='index_pending'
+  const availableSearch=health.data?.retrieval_mode==='lexical'&&(health.data.searchable_sections??0)>0
+  const indexPending=connected&&health.data?.status==='index_pending'&&!availableSearch
   const statusLabel=connected?indexPending?'API reachable · index pending':'API connected':checking?health.waking?'Server waking up…':'Checking API…':health.state==='idle'?'API not checked':health.base!==apiBase?'Saved API not checked':'API unavailable'
   const sidebarProps={view,onNavigate:go,adminName:admin.session?.username,onNewChat:newChat,history:visibleHistory,activeConversation:visibleConvo.id,onOpenConversation:openConversation,busy}
   return <div className={`app-shell ${collapsed?'sidebar-collapsed':''} ${view==='ask'?'view-chat':'view-workspace'}`}>
@@ -176,7 +177,7 @@ export default function App() {
         {view==='access'&&<AccessView admin={admin} reader={reader} departments={departments} openLibrary={()=>go('library')}/>}
         {view==='analytics'&&<AnalyticsView health={health} history={visibleHistory} refresh={()=>void check(apiBase)}/>}
         {view==='settings'&&<SettingsView apiBase={apiBase} health={health} onSave={saveApi} onReset={()=>saveApi(DEFAULT_API)} onTest={base=>void check(base)} toast={toast}/>}
-        {view!=='ask'&&<footer className="page-footer"><span><Icon name="shield" size={13}/>{view==='kaizen'?'Company evidence and cited public research.':'Answers are limited to accessible indexed company documents.'}</span><span>Check critical safety guidance against the official procedure.</span></footer>}
+        {view!=='ask'&&<footer className="page-footer"><span><Icon name="shield" size={13}/>{view==='kaizen'?'Company evidence and cited public research.':'Answers are limited to accessible company documents.'}</span><span>Check critical safety guidance against the official procedure.</span></footer>}
       </main>
     </div>
     <div className={`toast ${toastMessage?'toast-visible':''}`} role="status" aria-live="polite">{toastMessage&&<><Icon name="info" size={18}/>{toastMessage}</>}</div>

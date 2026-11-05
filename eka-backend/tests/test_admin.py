@@ -334,16 +334,19 @@ def test_catalogue_reports_pending_sources_without_gemini(api):
     catalogue = api.client.get("/api/documents")
     assert catalogue.status_code == 200
     body = catalogue.json()
-    assert body["documents"] == [] and body["companies"] == []
+    assert body["documents"] == [record.document] and body["companies"] == ['Toyota']
     assert body["database"] == {"engine": "sqlite", "sources": 1, "chunks": 0}
-    assert body["catalogue"][0]["status"] == "pending"
+    assert body["catalogue"][0]["status"] == "searchable"
+    assert body['retrieval_mode'] == 'lexical' and body['searchable_sections'] == 1
     assert body["catalogue"][0]["source_url"] == record.source_url
     assert "content" not in body["catalogue"][0]
     health = api.client.get("/api/health").json()
     assert health["status"] == "index_pending" and health["documents"] == health["indexed_sections"] == 0
+    assert health['retrieval_mode'] == 'lexical' and health['searchable_documents'] == 1
     response = api.client.post("/api/chat", json={"question": "What is Toyota production?"}).json()
-    assert response["grounded"] is False and response["refusal_reason"] == "index_unavailable"
-    assert response["sources"] == []
+    assert response["grounded"] is False and response["refusal_reason"] == "generation_error"
+    assert response['retrieval_mode'] == 'lexical'
+    assert response["sources"][0]['document'] == record.document
 
 
 def test_unknown_company_returns_honest_refusal(api):

@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from retrieval import split_passages, bm25, hybrid_rank, question_context
+from retrieval import split_passages, bm25, hybrid_rank, lexical_rank, question_context
 
 
 def test_passages_keep_complete_words_and_paragraphs():
@@ -62,3 +62,16 @@ def test_short_followups_inherit_a_topic_but_explicit_new_topics_do_not():
     for standalone in ['Safety', 'JIT', 'produce only when needed']:
         query, _ = question_context(standalone, previous)
         assert 'Prior question topic' not in query
+
+
+def test_lexical_ranking_uses_actual_terms_and_preserves_scope_without_semantic_scores():
+    chunks = [{'text': 'Jidoka detects abnormalities.', 'company': 'Toyota', 'department_ids': ['production']},
+              {'text': 'Jidoka is described in private finance material.', 'company': 'Toyota', 'department_ids': ['finance']},
+              {'text': 'Jidoka jidoka jidoka.', 'company': 'Ford', 'department_ids': ['production']}]
+    for question in ['stop the machine when something goes wrong', 'the machine automatically stops after a fault']:
+        query, _ = question_context(question)
+        assert 'jidoka' in query
+        hits = lexical_rank(query, chunks, company='Toyota', department='production')
+        assert [item['chunk'] for item in hits] == chunks[:1]
+        assert hits[0]['semantic_score'] is None and hits[0]['lexical_score'] > 0
+    assert lexical_rank('unmentioned topic', chunks) == []

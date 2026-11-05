@@ -28,6 +28,10 @@ TOPIC_PATTERNS = (
     (r'\bjust[\s\-‐-―]+in[\s\-‐-―]+time\b', 'Just-in-Time'),
     (r'\b(?:make|produce|manufacture)\s+(?:only\s+)?(?:what(?:\s+is)?\s+needed|when\s+needed)\b', 'Just-in-Time'),
     (r'\b(?:safety|protective)\s+gear\b', 'personal protective equipment'),
+    (r'\b(?:stop|stops|stopping|halt|halts|halting)\b.{0,60}\b(?:machines?|process|line|production)\b.{0,80}\b(?:wrong|faults?|errors?|abnormalit(?:y|ies)|problems?|defects?)\b', 'jidoka'),
+    (r'\b(?:machines?|process|line|production)\b.{0,60}\b(?:stop|stops|stopping|halt|halts|halting)\b.{0,80}\b(?:wrong|faults?|errors?|abnormalit(?:y|ies)|problems?|defects?)\b', 'jidoka'),
+    (r'\b(?:too\s+much\s+stock|extra\s+inventory|excess\s+stock)\b', 'inventory waste'),
+    (r'\b(?:bad|defective)\s+products?\b', 'quality defect'),
 )
 
 
@@ -166,6 +170,27 @@ def hybrid_rank(question, chunks, semantic_scores, limit=5, company=None, minimu
             continue
         seen.add(text)
         result.append({'chunk': chunks[index], 'semantic_score': semantic, 'lexical_score': lexical_score})
+        if len(result) >= limit:
+            break
+    return result
+
+
+def lexical_rank(question, chunks, limit=5, company=None, department=None):
+    """Rank literal authorized passages with BM25; no synthetic semantic scores."""
+    department = normalize_department(department) if department else None
+    scoped = [item for item in chunks
+              if (not company or (item.get('company') or '').casefold() == company.casefold())
+              and (not department or department in item.get('department_ids', ['general']))]
+    scores = bm25(question, scoped)
+    seen, result = set(), []
+    for index in sorted(range(len(scoped)), key=lambda index: (-scores[index], index)):
+        if scores[index] <= 0:
+            break
+        text = normalise(scoped[index]['text']).casefold()
+        if text in seen:
+            continue
+        seen.add(text)
+        result.append({'chunk': scoped[index], 'semantic_score': None, 'lexical_score': scores[index]})
         if len(result) >= limit:
             break
     return result

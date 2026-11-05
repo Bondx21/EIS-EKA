@@ -14,6 +14,7 @@ export function SettingsView({ apiBase, health, onSave, onReset, onTest, toast }
   }
   const checked = health.state === 'ok' && Boolean(health.at) && Boolean(health.data)
   const checking = health.state === 'checking'
+  const availableCounts = health.data?.retrieval_mode === 'lexical'
   return <div className="view-stack">
     <div className="section-heading"><div><p className="eyebrow">Connection preferences</p><h2>Your connection, your preferences</h2><p className="muted">Connect to the service that searches your company documents and answers your questions.</p></div></div>
     <div className="settings-grid">
@@ -27,7 +28,7 @@ export function SettingsView({ apiBase, health, onSave, onReset, onTest, toast }
         <p className="muted">{checking ? health.waking ? 'The Render free tier can need 30–60 seconds to wake. Waiting for a real response; timeout is 120 seconds.' : 'Requesting /api/health. This status updates only from the actual response.' : checked ? `The API reports status “${health.data?.status}”.` : health.state === 'error' ? health.error : 'Test the API to check its health and index.'}</p>
         {health.at && <p className="muted">Checked <time dateTime={new Date(health.at).toISOString()}>{new Date(health.at).toLocaleString()}</time></p>}
         {health.base && <div className="tested-api"><span className="muted">Tested URL</span><code>{health.base}</code>{health.base !== apiBase && <Badge>Different from saved URL</Badge>}</div>}
-        {checked && <dl className="definition-list"><div><dt>Indexed documents</dt><dd>{health.data?.documents}</dd></div><div><dt>Indexed sections</dt><dd>{health.data?.indexed_sections}</dd></div></dl>}
+        {checked && <dl className="definition-list"><div><dt>{availableCounts?'Available documents':'Indexed documents'}</dt><dd>{(availableCounts?health.data?.searchable_documents:health.data?.documents)??'—'}</dd></div><div><dt>{availableCounts?'Available sections':'Indexed sections'}</dt><dd>{(availableCounts?health.data?.searchable_sections:health.data?.indexed_sections)??'—'}</dd></div></dl>}
         {health.state === 'error' && <button className="button button-secondary" onClick={() => onTest(health.base ?? apiBase)}><Icon name="refresh" />Retry connection</button>}
       </aside>
     </div>

@@ -36,6 +36,9 @@ export interface Health {
   documents: number
   embedding_model: string
   generation_model: string
+  retrieval_mode?: 'hybrid' | 'lexical' | 'unavailable'
+  searchable_sections?: number
+  searchable_documents?: number
 }
 
 export type ApiErrorKind = 'timeout' | 'network' | 'http' | 'invalid' | 'url'
@@ -145,13 +148,17 @@ export function parseHealth(value: unknown): Health {
   if (!isRecord(value) || typeof value.status !== 'string' || !value.status.trim() || !count(value.documents) || !count(value.indexed_sections)) {
     throw new ApiError('invalid', 'The API returned an invalid health response. Expected status and non-negative document and section counts; check the API base URL.')
   }
-  return {
+  const parsed: Health = {
     status: value.status,
     documents: value.documents,
     indexed_sections: value.indexed_sections,
     embedding_model: textOrNull(value.embedding_model) ?? 'Not reported',
     generation_model: textOrNull(value.generation_model) ?? 'Not reported',
   }
+  if (value.retrieval_mode === 'hybrid' || value.retrieval_mode === 'lexical' || value.retrieval_mode === 'unavailable') parsed.retrieval_mode = value.retrieval_mode
+  if (count(value.searchable_sections)) parsed.searchable_sections = value.searchable_sections
+  if (count(value.searchable_documents)) parsed.searchable_documents = value.searchable_documents
+  return parsed
 }
 
 export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal; token?: string }

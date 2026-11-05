@@ -1,0 +1,114 @@
+"""Offline provider outages never fabricate vectors or widen source access."""
+import json
+from types import SimpleNamespace
+from test_admin import api, password_hash, add_text
+from test_access_context import configure_readers
+from knowledge_store import SourceRecord
+from kaizen import _base_response
+
+
+class EmbeddingQuotaError(Exception):
+    code = 429
+
+
+def register(api, document, text, department='production', visibility='public', company='Toyota'):
+    source = SourceRecord(document=document, content=text.encode(), company=company,
+        department_ids=(department,), visibility=visibility, title=document,
+        corpus_type='public_company_reference' if visibility == 'public' else 'admin_upload')
+    api.main.store.store_source_unindexed(source, actor='offline_fixture')
+    return source
+
+
+def checked_generation(api, captures):
+    def generate(client, prompt, schema, model):
+        captures.append(prompt)
+        options = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
+        selected = options[0]
+        decision = {'supported': True, 'answer': selected['quote'] + ' [' + selected['source_id'] + ']',
+                    'supports': [{**selected, 'quote': ''}], 'missing_information': ''}
+        return SimpleNamespace(text=json.dumps(decision)), 'offline-fixture-model'
+    api.monkeypatch.setattr(api.main, 'generate_structured', generate)
+
+
+def failing_embeddings(api, calls):
+    def embed(texts, task_type):
+        calls.append(task_type)
+        raise EmbeddingQuotaError('PRIVATE-PROVIDER-BODY must never be logged')
+    api.monkeypatch.setattr(api.main, 'embed_texts', embed)
+
+
+def test_startup_quota_keeps_actual_public_chat_catalogue_and_health_usable(api, capsys):
+    source = register(api, 'production.txt', 'Just-in-Time synchronizes production and replenishment. Jidoka detects abnormalities.')
+    register(api, 'private-finance.txt', 'PRIVATE-FINANCE-CONTENT describes Just-in-Time.', 'finance', 'private')
+    register(api, 'other-company.txt', 'OTHER-PRIVATE-COMPANY-CONTENT describes jidoka.', 'production', 'private', 'Other Company')
+    calls, captures = [], []
+    failing_embeddings(api, calls)
+    checked_generation(api, captures)
+    for question in ['Just in time', 'produce only when needed', 'stop the machine when something goes wrong']:
+        result = api.client.post('/api/chat', json={'question': question, 'company': 'Toyota', 'department': 'production'}).json()
+        assert result['grounded'] and result['retrieval_mode'] == 'lexical'
+        assert result['sources'][0]['relevance'] is None
+        assert {item['document'] for item in result['sources']} == {source.document}
+    assert calls == ['RETRIEVAL_DOCUMENT']
+    assert all('PRIVATE-FINANCE-CONTENT' not in prompt and 'OTHER-PRIVATE-COMPANY-CONTENT' not in prompt for prompt in captures)
+    health = api.client.get('/api/health').json()
+    assert health['status'] == 'index_pending'
+    assert health['indexed_sections'] == health['documents'] == 0
+    assert health['retrieval_mode'] == 'lexical' and health['searchable_sections'] == health['searchable_documents'] == 1
+    assert health['index_service_error'] == 'quota_exhausted'
+    catalogue = api.client.get('/api/documents?department=production').json()
+    assert catalogue['companies'] == ['Toyota'] and catalogue['documents'] == [source.document]
+    assert catalogue['catalogue'][0]['status'] == 'searchable' and catalogue['catalogue'][0]['sections'] == 1
+    assert catalogue['database']['chunks'] == 0
+    assert api.main.store.load_snapshot(api.main.EMBEDDING_MODEL, api.main.EMBEDDING_DIM) is None
+    assert api.main.store.load_sources()[0].content == source.content
+    logs = capsys.readouterr().out
+    assert 'quota_exhausted' in logs and 'PRIVATE-PROVIDER-BODY' not in logs
+
+
+def test_lexical_cache_refreshes_visibility_and_preserves_reader_departments(api, password_hash):
+    public = register(api, 'production.txt', 'Just-in-Time synchronizes production and replenishment.')
+    safety = register(api, 'safety.txt', 'Safety staff inspect every machine guard before production.', 'safety', 'private')
+    register(api, 'finance.txt', 'PRIVATE-FINANCE-CONTENT concerns production budgets.', 'finance', 'private')
+    captures = []
+    failing_embeddings(api, [])
+    checked_generation(api, captures)
+    assert api.client.post('/api/chat', json={'question': 'Just in time'}).json()['grounded']
+    api.main.store.update_metadata(public.document, {'visibility': 'private'}, actor='offline_fixture')
+    assert api.client.get('/api/documents').json()['catalogue'] == []
+    assert api.client.get('/api/health').json()['searchable_sections'] == 0
+    assert not api.client.post('/api/chat', json={'question': 'Just in time'}).json()['grounded']
+    reader = configure_readers(api, password_hash)
+    result = api.client.post('/api/chat', headers=reader, json={'question': 'machine guards', 'department': 'safety'}).json()
+    assert result['grounded'] and result['retrieval_mode'] == 'lexical'
+    assert {item['document'] for item in result['sources']} == {safety.document}
+    assert 'PRIVATE-FINANCE-CONTENT' not in captures[-1] and 'production.txt' not in captures[-1]
+
+
+def test_query_embedding_outage_uses_real_bm25_and_retains_the_stored_vectors(api):
+    assert add_text(api, text='Workers must wear safety glasses when operating production machinery.').status_code == 200
+    before = api.main.store.load_snapshot(api.main.EMBEDDING_MODEL, api.main.EMBEDDING_DIM)
+    calls, captures = [], []
+    failing_embeddings(api, calls)
+    checked_generation(api, captures)
+    result = api.client.post('/api/chat', headers=api.auth, json={'question': 'safety glasses'}).json()
+    assert result['grounded'] and result['retrieval_mode'] == 'lexical' and result['sources'][0]['relevance'] is None
+    assert calls == ['RETRIEVAL_QUERY']
+    assert api.main.store.load_snapshot(api.main.EMBEDDING_MODEL, api.main.EMBEDDING_DIM) == before
+    assert api.client.get('/api/health', headers=api.auth).json()['retrieval_mode'] == 'hybrid'
+
+
+def test_kaizen_receives_only_real_authorized_passages_without_vectors(api):
+    source = register(api, 'production.txt', 'Toyota describes Just-in-Time production and jidoka.')
+    register(api, 'private.txt', 'PRIVATE-FINANCE-CONTENT describes restricted productivity data.', 'finance', 'private')
+    failing_embeddings(api, [])
+    captured = []
+    def research(client, sources, chunks, company, question, *args, **kwargs):
+        captured.append((sources, chunks))
+        return _base_response(company, question)
+    api.monkeypatch.setattr(api.main, 'run_kaizen', research)
+    result = api.client.post('/api/kaizen', json={'question': 'Improve production', 'company': 'Toyota'}).json()
+    assert result['retrieval_mode'] == 'lexical'
+    assert {item['document'] for item in captured[-1][0]} == {source.document}
+    assert {item['source'] for item in captured[-1][1]} == {source.document}
+    assert 'PRIVATE-FINANCE-CONTENT' not in str(captured)
