@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Convo } from '../history'
+import { isConversationalReply, type Convo } from '../history'
 import type { HealthState } from '../types'
 import { Icon } from '../components/Icon'
 import { Badge, EmptyState, Metric } from '../components/Ui'
@@ -8,7 +8,7 @@ const duration = (milliseconds: number) => milliseconds < 1000 ? `${Math.round(m
 
 export function AnalyticsView({ health, history, refresh }: { health: HealthState; history: Convo[]; refresh: () => void }) {
   const metrics = useMemo(() => {
-    const answers = history.flatMap(conversation => conversation.messages.filter(message => message.role === 'assistant' && !message.error))
+    const answers = history.flatMap(conversation => conversation.messages.filter(message => message.role === 'assistant' && !message.error && !isConversationalReply(message)))
     const grounded = answers.filter(message => message.grounded === true).length
     const ungrounded = answers.filter(message => message.grounded === false).length
     const timed = answers.filter(message => typeof message.ms === 'number' && Number.isFinite(message.ms) && message.ms >= 0)

@@ -21,7 +21,7 @@ def register(api, document, text, department='production', visibility='public', 
 
 
 def checked_generation(api, captures):
-    def generate(client, prompt, schema, model):
+    def generate(client, prompt, schema, model, **kwargs):
         captures.append(prompt)
         options = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
         selected = options[0]
@@ -45,6 +45,9 @@ def test_startup_quota_keeps_actual_public_chat_catalogue_and_health_usable(api,
     calls, captures = [], []
     failing_embeddings(api, calls)
     checked_generation(api, captures)
+    # Simulate the startup build failing; ordinary chat must not rebuild it.
+    with pytest.raises(EmbeddingQuotaError):
+        api.main.ensure_index()
     for question in ['Just in time', 'produce only when needed', 'stop the machine when something goes wrong']:
         result = api.client.post('/api/chat', json={'question': question, 'company': 'Toyota', 'department': 'production'}).json()
         assert result['grounded'] and result['retrieval_mode'] == 'lexical'

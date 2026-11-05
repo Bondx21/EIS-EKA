@@ -22,7 +22,7 @@ describe('real source metadata and scope',()=>{
     vi.stubGlobal('fetch',fetchMock)
     const response=await askQuestion('How does Toyota work?',null,5,'https://example.com',undefined,'Toyota')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({company:'Toyota'})
-    expect(response.suggested_questions).toEqual(['How does Just-in-Time work?'])
+    expect(response.suggested_questions).toEqual(['How does Just-in-Time work?','x'])
     expect(response.scope).toBe('Toyota')
   })
   it('preserves source and company provenance through history normalization',()=>{

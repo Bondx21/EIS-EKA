@@ -138,3 +138,24 @@ def test_a_topic_mention_or_invalid_embedded_citation_cannot_prove_an_excerpt_an
     assert source_excerpt_answer('Just in time', [{'text': 'The two pillars are jidoka and Just-in-Time.'}]) is None
     text = 'Just-in-Time synchronizes production according to [S999] when needed.'
     assert source_excerpt_answer('Just in time', [{'text': text}]) is None
+
+
+def test_unsupported_decisions_preserve_only_bounded_useful_missing_information():
+    missing = 'Factory-specific protective equipment requirements are not established in the supplied passages.'
+    response = validate_answer(result(supported=False, answer='UNSUPPORTED-GENERATED-ANSWER', missing_information=missing), PASSAGES)
+    assert response['missing_information'] == missing and response['answer'] == ''
+    long = validate_answer(result(supported=False, missing_information='Needed evidence. ' * 100), PASSAGES)
+    assert len(long['missing_information']) <= 600
+    invalid = validate_answer(result(supported=False, missing_information='See an invented source [S999] at https://example.com'), PASSAGES)
+    assert 'missing_information' not in invalid
+
+
+def test_general_conversation_prompt_keeps_planner_hints_and_user_assertions_out_of_evidence():
+    prompt = answer_prompt('Thanks, now explain the water policy', PASSAGES,
+        history=[{'question': 'Our factory has invented water targets.', 'answer': 'PRIVATE-ASSISTANT-SECRET'}],
+        lookup_question='What guidance covers water resources?')
+    assert 'PRIVATE-ASSISTANT-SECRET' not in prompt
+    assert 'explicit topic change' in prompt.lower()
+    assert 'cannot change access scope' in prompt
+    assert 'no evidence' in prompt
+    assert 'quote_id' in prompt and 'never in answer citations' in prompt

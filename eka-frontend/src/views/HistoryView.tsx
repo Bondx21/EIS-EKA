@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { searchHistory, type Convo } from '../history'
+import { isConversationalReply, searchHistory, type Convo } from '../history'
 import { Icon } from '../components/Icon'
 import { Badge, EmptyState } from '../components/Ui'
 
@@ -19,8 +19,9 @@ export function HistoryView({ history, onReopen, onDelete, onClear }: { history:
     <div className="toolbar"><label className="search-field"><Icon name="search" /><input type="search" aria-label="Search answer history" placeholder="Search questions and answers…" value={search} onChange={event => setSearch(event.target.value)} /></label><span className="muted">{results.length} of {history.length} conversations</span></div>
     {results.length === 0 ? <section className="panel"><EmptyState icon="history" title={history.length ? 'No conversations match your search' : 'Good questions deserve a second look'}><p>{history.length ? 'Try a different word from your question or answer.' : 'Your conversations will appear here after you ask a question. Reopen them at any time in this browser.'}</p></EmptyState></section> : <div className="history-list">{results.map(conversation => {
       const answers = conversation.messages.filter(message => message.role === 'assistant' && !message.error)
-      const grounded = answers.filter(message => message.grounded === true).length
-      const ungrounded = answers.filter(message => message.grounded === false).length
+      const factual = answers.filter(message => !isConversationalReply(message))
+      const grounded = factual.filter(message => message.grounded === true).length
+      const ungrounded = factual.filter(message => message.grounded === false).length
       const preview = [...answers].reverse().find(message => message.text)?.text || conversation.messages.find(message => message.role === 'user')?.text || 'No completed answer yet.'
       const updated = historyTime(conversation.updated)
       return <article className="panel history-card" key={conversation.id}>

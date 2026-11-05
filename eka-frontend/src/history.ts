@@ -1,4 +1,4 @@
-import { isRecord, normalizeBase, parseSource, type ApiErrorKind, type Source } from './api'
+import { isRecord, normalizeBase, parseSource, type ApiErrorKind, type Source, type AnswerMethod } from './api'
 
 export const HISTORY_STORAGE_KEY = 'eka-history-v1'
 export const HISTORY_LIMIT = 200
@@ -20,6 +20,11 @@ export interface Msg {
   departmentScope?: string | null
   serviceError?: string | null
   modelUsed?: string | null
+  answerMethod?: AnswerMethod
+}
+
+export function isConversationalReply(message: Msg): boolean {
+  return !message.error && !message.serviceError && (message.answerMethod==='conversation'||message.answerMethod==='clarification') && message.grounded===false && message.refusal===null && Array.isArray(message.sources) && message.sources.length===0
 }
 
 export interface Convo {
@@ -53,11 +58,12 @@ function normalizeMessage(value: unknown, fallbackTime: number): Msg | null {
   if (typeof value.error === 'boolean') message.error = value.error
   if (['timeout', 'network', 'http', 'invalid', 'url'].includes(String(value.errorKind))) message.errorKind = value.errorKind as ApiErrorKind
   if (value.feedback === 'up' || value.feedback === 'down') message.feedback = value.feedback
-  if (Array.isArray(value.suggestedQuestions)) message.suggestedQuestions = value.suggestedQuestions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 3 && entry.length <= 2000).slice(0,4)
+  if (Array.isArray(value.suggestedQuestions)) message.suggestedQuestions = value.suggestedQuestions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 1 && entry.length <= 2000).slice(0,4)
   if (typeof value.scope === 'string' || value.scope === null) message.scope = value.scope
   if (typeof value.departmentScope === 'string' || value.departmentScope === null) message.departmentScope = value.departmentScope
   if (typeof value.serviceError === 'string' || value.serviceError === null) message.serviceError = value.serviceError
   if (typeof value.modelUsed === 'string' || value.modelUsed === null) message.modelUsed = value.modelUsed
+  if (value.answerMethod==='conversation'||value.answerMethod==='clarification'||value.answerMethod==='source_excerpt') message.answerMethod=value.answerMethod
   return message
 }
 

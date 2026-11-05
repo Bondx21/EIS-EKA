@@ -45,6 +45,26 @@ describe('response validation', () => {
   it('handles absent or null sources without inventing passages', () => {
     expect(parseChat({ answer: 'No passages', grounded: false, sources: null }).sources).toEqual([])
   })
+  it.each(['conversation', 'clarification'])('preserves explicit %s metadata and a truthful null model', answer_method => {
+    expect(parseChat({ answer: 'How can I help?', answer_method, grounded: false, refusal_reason: null, sources: [], model_used: null })).toMatchObject({ answer_method, grounded: false, refusal_reason: null, sources: [], model_used: null })
+  })
+  it.each([
+    { sources: null },
+    { sources: undefined },
+    { refusal_reason: undefined },
+    { refusal_reason: '' },
+    { refusal_reason: 'generation_error' },
+    { grounded: true },
+    { sources: answer.sources },
+    { service_error: 'model_unavailable' },
+  ])('does not turn incomplete or conflicting metadata into a conversational reply', invalid => {
+    expect(parseChat({ answer: 'Reply', answer_method: 'conversation', grounded: false, refusal_reason: null, sources: [], ...invalid }).answer_method).toBeUndefined()
+  })
+  it('keeps actual source-excerpt answers and only valid follow-up messages', () => {
+    const parsed = parseChat({ ...answer, answer_method: 'source_excerpt', suggested_questions: ['y', ' y ', '', ' ', 'x'.repeat(2001), 'Tell me more'] })
+    expect(parsed.answer_method).toBe('source_excerpt')
+    expect(parsed.suggested_questions).toEqual(['y', 'Tell me more'])
+  })
   it.each([{ answer: null, grounded: true }, { answer: '', grounded: false }, { answer: 'text', grounded: 'true' }, { answer: 'text', grounded: true, sources: {} }])('rejects invalid chat data', body => {
     expect(() => parseChat(body)).toThrow(ApiError)
   })
@@ -80,9 +100,16 @@ describe('real request contract and failures', () => {
   it('rejects invalid question bounds without calling the network', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    await expect(askQuestion('ab')).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(askQuestion(' \n\t ')).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(askQuestion('x'.repeat(2001))).rejects.toMatchObject({ kind: 'invalid' })
     await expect(askQuestion('valid question', null, 11)).rejects.toMatchObject({ kind: 'invalid' })
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+  it.each(['y', 'Hi', 'x'.repeat(2000)])('accepts trimmed messages within the current bounds', async question => {
+    const fetchMock = vi.fn().mockResolvedValue(json(answer))
+    vi.stubGlobal('fetch', fetchMock)
+    await askQuestion(` ${question} `)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).question).toBe(question)
   })
   it('explains network/CORS failures without claiming to distinguish them', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))

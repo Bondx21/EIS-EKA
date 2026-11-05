@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HISTORY_LIMIT, HISTORY_STORAGE_KEY, loadHistory, normalizeHistory, remove, saveHistory, searchHistory, upsert, type Convo } from './history'
+import { HISTORY_LIMIT, HISTORY_STORAGE_KEY, isConversationalReply, loadHistory, normalizeHistory, remove, saveHistory, searchHistory, upsert, type Convo, type Msg } from './history'
 
 const convo = (id = 'one', updated = 10): Convo => ({ id, title: 'Machine breakdown', created: 1, updated, apiBase: 'https://example.com', messages: [{ id: `u-${id}`, role: 'user', text: 'What should operators do?', ts: 1 }, { id: `a-${id}`, role: 'assistant', text: 'A real saved reply', ts: 10, grounded: false, refusal: 'insufficient_evidence', sources: [{ document: 'maintenance.pdf', page: null, section: null, version: null, relevance: null, excerpt: null }], ms: 1500, feedback: 'up' }] })
 
@@ -11,6 +11,11 @@ describe('browser-local history persistence', () => {
     expect(saveHistory([convo()])).toBe(true)
     expect(localStorage.getItem(HISTORY_STORAGE_KEY)).not.toBeNull()
     expect(loadHistory()).toEqual([convo()])
+  })
+  it.each(['conversation', 'clarification', 'source_excerpt'] as const)('round-trips %s answer provenance without changing null model metadata', answerMethod => {
+    const entry: Convo = { ...convo(), messages: [{ id: 'reply', role: 'assistant', text: 'A stored reply', ts: 10, grounded: false, refusal: null, sources: [], modelUsed: null, answerMethod, suggestedQuestions: ['y'] }] }
+    expect(saveHistory([entry])).toBe(true)
+    expect(loadHistory()).toEqual([entry])
   })
   it('tolerates corrupt JSON and non-array root values', () => {
     localStorage.setItem(HISTORY_STORAGE_KEY, '{broken')
@@ -47,6 +52,27 @@ describe('browser-local history persistence', () => {
     const many = Array.from({ length: HISTORY_LIMIT + 20 }, (_, index) => convo(String(index), index))
     expect(upsert(many, convo('latest', 500))).toHaveLength(HISTORY_LIMIT)
     expect(normalizeHistory([convo(), convo()])).toHaveLength(1)
+  })
+})
+
+describe('conversational reply provenance', () => {
+  const reply: Msg = { id: 'reply', role: 'assistant', text: 'How can I help?', ts: 10, answerMethod: 'conversation', grounded: false, refusal: null, sources: [] }
+  it.each(['conversation', 'clarification'] as const)('recognizes the explicit %s response contract', answerMethod => {
+    expect(isConversationalReply({ ...reply, answerMethod })).toBe(true)
+  })
+  it.each([
+    { answerMethod: 'source_excerpt' as const },
+    { answerMethod: undefined },
+    { grounded: true },
+    { grounded: undefined },
+    { refusal: undefined },
+    { refusal: 'insufficient_evidence' },
+    { sources: undefined },
+    { sources: convo().messages[1].sources },
+    { error: true },
+    { serviceError: 'quota_exhausted' },
+  ])('retains evidence or failure guidance for conflicting metadata', invalid => {
+    expect(isConversationalReply({ ...reply, ...invalid })).toBe(false)
   })
 })
 

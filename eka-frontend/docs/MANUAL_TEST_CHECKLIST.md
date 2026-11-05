@@ -40,7 +40,8 @@ Run against a local test backend or deployed service and record actual outcomes 
 - [ ] Grey dark, Light and System appearances persist under `eka-theme`; system changes update live.
 - [ ] Open all seven views at desktop/phone widths; keyboard focus and mobile drawer/Escape work; no horizontal overflow.
 - [ ] Ask AI sends a real chat POST, shows actual grounding/refusal/sources and allows valid citations/copy/retry.
-- [ ] Questions stay within 3–2000 chars, Enter sends and Shift+Enter adds a line; duplicate sends are blocked.
+- [ ] Messages accept 1–2000 trimmed characters; blank input stays blocked. Enter sends and Shift+Enter adds a line; duplicate sends are blocked.
+- [ ] Greetings and clarification replies render without evidence/refusal warnings; factual refusals and service failures retain guidance.
 - [ ] Local history search/reopen/delete/confirmed clear and corrupted-storage handling work; history is browser-local.
 - [ ] Catalogue/counts come from real API; unavailable/previous status remains explicit.
 - [ ] Department scope and organization analytics limitations remain accurate.

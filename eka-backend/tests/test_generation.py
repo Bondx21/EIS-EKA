@@ -56,3 +56,15 @@ def test_failed_fallback_reports_the_actual_model_without_secrets(monkeypatch, c
     events = [json.loads(line) for line in output.splitlines()]
     assert events[-1]['model'] == 'gemini-3.1-flash-lite'
     assert events[-2]['operation'] == 'generation_fallback'
+
+
+def test_request_budget_limits_both_attempts(monkeypatch):
+    monkeypatch.setenv('GEMINI_FALLBACK_MODEL', 'gemini-3.1-flash-lite')
+    timeouts = []
+    def generate(**kwargs):
+        timeouts.append(kwargs['config'].http_options.timeout)
+        if len(timeouts) == 1:
+            raise ProviderFailure(503)
+        return SimpleNamespace(text='{}')
+    generate_structured(SimpleNamespace(models=SimpleNamespace(generate_content=generate)), 'prompt', {'type': 'object'}, timeout_ms=20000)
+    assert timeouts == [20000, 20000]

@@ -29,6 +29,7 @@ from retrieval import normalise, split_passages, hybrid_rank, lexical_rank, sour
 from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, source_excerpt_answer, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
+from conversation import conversation_turn, plan_conversation
 from kaizen import run_kaizen, DEFAULT_MODEL as DEFAULT_KAIZEN_MODEL
 
 load_dotenv()
@@ -75,10 +76,10 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=Fals
 
 class HistoryQuestion(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    question: str = Field(min_length=2, max_length=2000)
+    question: str = Field(min_length=1, max_length=2000)
 
 class ChatRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=2000)
+    question: str = Field(min_length=1, max_length=2000)
     top_k: Optional[int] = Field(default=None, ge=1, le=10)
     department: Optional[str] = Field(default=None, max_length=80)
     company: Optional[str] = Field(default=None, max_length=200)
@@ -86,6 +87,8 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode='after')
     def bounded_history(self):
+        if not self.question.strip() or any(not item.question.strip() for item in self.history):
+            raise ValueError('Enter a message containing text.')
         if sum(len(item.question) for item in self.history) > 6000:
             raise ValueError('Prior questions must total at most 6000 characters.')
         return self
@@ -122,6 +125,8 @@ class ChatResponse(BaseModel):
     retrieval_mode: Optional[str] = None
     answer_method: Optional[str] = None
     recovery_reason: Optional[str] = None
+    query_understanding: Optional[str] = None
+    context_complete: Optional[bool] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -326,7 +331,16 @@ def saved_passages():
         return plain_cache_chunks
 
 
-def retrieval_snapshot():
+def retrieval_snapshot(allow_rebuild=True):
+    # Chat must not wait for a whole-corpus embedding rebuild before it can
+    # understand a message. Startup/admin indexing owns that expensive work.
+    if not allow_rebuild:
+        with INDEX_LOCK:
+            snapshot = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM)
+            if snapshot is not None:
+                rows, embeddings = snapshot
+                return rows, np.asarray(embeddings, dtype=np.float32).reshape((-1, EMBEDDING_DIM))
+            return saved_passages(), None
     try:
         return index_snapshot()
     except Exception:
@@ -567,28 +581,39 @@ def admin_reindex(x_admin_key: Optional[str] = Header(default=None)):
     count = rebuild_index()
     return {"status": "reindexed", "indexed_sections": count, "documents": len(set(item["source"] for item in chunks))}
 
-def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None, validation_error=None, model_used=None, retrieval_mode=None):
+def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None, validation_error=None, model_used=None, retrieval_mode=None, missing_information=None, query_understanding=None, context_complete=None):
     messages = {
-        "empty_knowledge_base": "There are no indexed sources yet. Ask an administrator to add documents.",
+        "empty_knowledge_base": "I don't have any accessible documents in this workspace yet. Ask an administrator to add documents, or choose another department.",
         "index_unavailable": "The source database is available, but its search index is not ready. Ask an administrator to check indexing and Gemini settings.",
         "embedding_error": "I couldn't search the sources right now. Please try again shortly.",
         "generation_error": "I found related passages, but couldn't prepare a reliable answer. Please retry.",
-        "unknown_company": "No indexed sources match this company. Choose an available company or add its documents.",
-        "insufficient_evidence": "The available sources don't contain enough information to answer this question. Try a question about a covered topic, or add a document containing the missing detail.",
+        "unknown_company": "I don't have accessible documents for this company. Choose an available company or add its documents.",
+        "insufficient_evidence": "I couldn't find an answer to that in the available documents. You can give me a little more context, ask about a related topic, or add a document with that information.",
         "invalid_evidence": "I couldn't match the answer to its cited source passages. Please review the related sources or retry.",
     }
-    return ChatResponse(answer=messages.get(reason, messages["insufficient_evidence"]), grounded=False,
+    message = messages.get(reason, messages["insufficient_evidence"])
+    if reason == 'insufficient_evidence' and missing_information:
+        message = "I couldn't find the information needed to answer that in the documents I checked.\n\nMissing information: " + missing_information + "\n\nYou can clarify what you mean or add a document with that detail."
+    return ChatResponse(answer=message, grounded=False,
                         refusal_reason=reason, sources=sources or [], suggested_questions=suggestions or [], scope=company,
                         department_scope=department, service_error=service_error,
-                        validation_error=validation_error, model_used=model_used, retrieval_mode=retrieval_mode)
+                        validation_error=validation_error, model_used=model_used, retrieval_mode=retrieval_mode,
+                        query_understanding=query_understanding, context_complete=context_complete)
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
+    started = time.monotonic()
     company = req.company.strip() if req.company else None
     department = department_scope(req.department)
     search_question, history = question_context(req.question, [item.model_dump() for item in req.history])
+    turn = conversation_turn(req.question, history)
+    if turn and turn.get('answer'):
+        return ChatResponse(answer=turn['answer'], grounded=False, sources=[],
+                            answer_method=turn['answer_method'], scope=company, department_scope=department)
+    if turn and turn.get('action') == 'repeat':
+        search_question, _ = question_context(turn['question'], [{'question': item} for item in turn['history']])
     try:
-        local_chunks, local_vectors = retrieval_snapshot()
+        local_chunks, local_vectors = retrieval_snapshot(allow_rebuild=False)
     except Exception:
         return refusal("index_unavailable", company=company, department=department)
     eligible = [index for index, item in enumerate(local_chunks) if accessible_source(item, principal, department)]
@@ -598,19 +623,49 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         return refusal("empty_knowledge_base", company=company, department=department)
     if company and not any((item.get("company") or "").casefold() == company.casefold() for item in local_chunks):
         return refusal("unknown_company", company=company, department=department)
+    if company:
+        eligible = [index for index, item in enumerate(local_chunks) if (item.get('company') or '').casefold() == company.casefold()]
+        local_chunks = [local_chunks[index] for index in eligible]
+        local_vectors = local_vectors[eligible] if local_vectors is not None else None
     mode = 'lexical'
-    if local_vectors is not None:
+    understanding, context_complete, plan_failure = 'basic', None, None
+    hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K)
+    # Query interpretation sees only source material this principal may read.
+    # Its rewrites are context; only original passages can support an answer.
+    try:
+        plan = plan_conversation(require_client(), req.question, local_chunks, history,
+                                 GENERATION_MODEL, timeout_ms=18000, limit=req.top_k or TOP_K)
+        understanding, context_complete = 'model', plan['context_complete']
+        if plan['action'] == 'conversation':
+            return ChatResponse(answer=plan['answer'], grounded=False, sources=[],
+                answer_method='conversation', model_used=plan['model_used'], scope=company,
+                department_scope=department, query_understanding=understanding, context_complete=context_complete)
+        if plan['action'] == 'clarify':
+            return ChatResponse(answer=plan['clarification'], grounded=False, sources=[],
+                answer_method='clarification', model_used=plan['model_used'], scope=company,
+                department_scope=department, query_understanding=understanding, context_complete=context_complete)
+        search_question = plan['standalone_question'] + '\nSearch terms: ' + ' '.join(plan['search_terms'])
+        if plan['selected_passages']:
+            hits = [{'chunk': item, 'semantic_score': None, 'lexical_score': None} for item in plan['selected_passages']]
+            mode = 'document_context'
+        else:
+            hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K)
+    except Exception as error:
+        plan_failure = diagnostic('conversation_planning', error, GENERATION_MODEL)
+    if mode != 'document_context' and local_vectors is not None and plan_failure not in {'quota_exhausted', 'provider_access_denied'}:
         try:
             query = embed_texts([search_question], "RETRIEVAL_QUERY")[0]
-            hits = hybrid_rank(search_question, local_chunks, local_vectors @ query, req.top_k or TOP_K, company, MIN_SCORE, department)
+            hits = hybrid_rank(search_question, local_chunks, local_vectors @ query, req.top_k or TOP_K, minimum=MIN_SCORE)
             mode = 'hybrid'
         except Exception as error:
             diagnostic('query_embedding', error, EMBEDDING_MODEL)
-            hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K, company, department)
-    else:
-        hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K, company, department)
+            hits = lexical_rank(search_question, local_chunks, req.top_k or TOP_K)
     if not hits:
-        return refusal("insufficient_evidence", company=company, department=department, retrieval_mode=mode)
+        reason = 'generation_error' if plan_failure in {'quota_exhausted', 'provider_access_denied', 'provider_unavailable'} else 'insufficient_evidence'
+        return refusal(reason, company=company, department=department, retrieval_mode=mode,
+            service_error=plan_failure if reason == 'generation_error' else None,
+            suggestions=source_questions(local_chunks, company), query_understanding=understanding,
+            context_complete=context_complete)
     selected = [hit["chunk"] for hit in hits]
     sources = [Source(document=item["source"], page=item["page"], section=item["section"],
         version=item.get("version") or "Publication date not provided", relevance=round(hit["semantic_score"], 4) if hit['semantic_score'] is not None else None,
@@ -628,10 +683,22 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         return ChatResponse(answer=excerpt['answer'], grounded=True, sources=sources,
             suggested_questions=suggestions, scope=company, department_scope=department,
             retrieval_mode=mode, answer_method='source_excerpt', model_used=None,
-            recovery_reason=reason, service_error=service_error)
+            recovery_reason=reason, service_error=service_error,
+            query_understanding=understanding, context_complete=context_complete)
+
+    if plan_failure in {'quota_exhausted', 'provider_access_denied'}:
+        recovered = literal_recovery(plan_failure, plan_failure)
+        return recovered or refusal('generation_error', sources, suggestions, company, department,
+            service_error=plan_failure, retrieval_mode=mode, query_understanding=understanding,
+            context_complete=context_complete)
 
     try:
-        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
+        # Both possible generation attempts share the remaining request budget.
+        remaining_ms = int((110 - (time.monotonic() - started)) * 1000)
+        if remaining_ms < 2000:
+            raise TimeoutError('Chat request budget exhausted')
+        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL,
+            timeout_ms=min(45000, remaining_ms // 2))
     except Exception as error:
         failure = diagnostic('generation_failed', error, GENERATION_MODEL)
         local_error = isinstance(error, (TypeError, ValueError, AttributeError, KeyError))
@@ -640,7 +707,8 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         recovered = literal_recovery(failure, failure) if attempted else None
         if recovered:
             return recovered
-        return refusal("generation_error", sources, suggestions, company, department, failure, retrieval_mode=mode)
+        return refusal("generation_error", sources, suggestions, company, department, failure, retrieval_mode=mode,
+                       query_understanding=understanding, context_complete=context_complete)
     try:
         decision = validate_answer(result.text or "", selected, search_question)
     except (ValueError, TypeError) as error:
@@ -650,14 +718,18 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         if recovered:
             return recovered
         return refusal("invalid_evidence", sources, suggestions, company, department,
-                       validation_error=reason, model_used=model_used, retrieval_mode=mode)
+                       validation_error=reason, model_used=model_used, retrieval_mode=mode,
+                       query_understanding=understanding, context_complete=context_complete)
     if not decision["supported"]:
         recovered = literal_recovery(decision['reason'])
         if recovered:
             return recovered
-        return refusal("insufficient_evidence", sources, suggestions, company, department, retrieval_mode=mode)
+        return refusal("insufficient_evidence", sources, suggestions, company, department, retrieval_mode=mode,
+                       missing_information=decision.get('missing_information'), model_used=model_used,
+                       query_understanding=understanding, context_complete=context_complete)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,
-                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode, answer_method='model')
+                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode, answer_method='model',
+                        query_understanding=understanding, context_complete=context_complete)
 
 
 def require_kaizen_budget(principal):

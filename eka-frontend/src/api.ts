@@ -18,6 +18,7 @@ export interface Source {
   visibility?: 'public' | 'private'
 }
 
+export type AnswerMethod = 'conversation' | 'clarification' | 'source_excerpt'
 export interface ChatResponse {
   answer: string
   grounded: boolean
@@ -28,6 +29,7 @@ export interface ChatResponse {
   department_scope?: string | null
   service_error?: string | null
   model_used?: string | null
+  answer_method?: AnswerMethod
 }
 
 export interface Health {
@@ -135,11 +137,13 @@ export function parseChat(value: unknown): ChatResponse {
     refusal_reason: textOrNull(value.refusal_reason),
     sources: Array.isArray(value.sources) ? value.sources.map(parseSource) : [],
   }
-  if (Array.isArray(value.suggested_questions)) parsed.suggested_questions = [...new Set(value.suggested_questions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 3 && entry.length <= 2000).map(entry => entry.trim()))].slice(0, 4)
+  if (Array.isArray(value.suggested_questions)) parsed.suggested_questions = [...new Set(value.suggested_questions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 1 && entry.length <= 2000).map(entry => entry.trim()))].slice(0, 4)
   if ('scope' in value) parsed.scope = textOrNull(value.scope)
   if ('department_scope' in value) parsed.department_scope = textOrNull(value.department_scope)
   if ('service_error' in value) parsed.service_error = textOrNull(value.service_error)
   if ('model_used' in value) parsed.model_used = textOrNull(value.model_used)
+  if (value.answer_method === 'source_excerpt') parsed.answer_method = value.answer_method
+  if ((value.answer_method === 'conversation' || value.answer_method === 'clarification') && value.grounded === false && value.refusal_reason === null && Array.isArray(value.sources) && value.sources.length === 0 && !parsed.service_error) parsed.answer_method = value.answer_method
   return parsed
 }
 
@@ -280,8 +284,8 @@ export async function fetchDocumentList(base = getBase(), options?: RequestOptio
 
 export async function askQuestion(question: string, department: string | null = null, top_k = 5, base = getBase(), options?: RequestOptions, company?: string | null, history: QuestionContext[] = []): Promise<ChatResponse> {
   const clean = question.trim()
-  if (clean.length < 3 || clean.length > 2000 || !Number.isInteger(top_k) || top_k < 1 || top_k > 10) {
-    throw new ApiError('invalid', 'Questions must be 3–2000 characters; retrieved passages must be between 1 and 10.')
+  if (clean.length < 1 || clean.length > 2000 || !Number.isInteger(top_k) || top_k < 1 || top_k > 10) {
+    throw new ApiError('invalid', 'Messages must contain 1–2000 characters; retrieved passages must be between 1 and 10.')
   }
   const context = history.filter(entry => typeof entry.question === 'string' && entry.question.trim()).slice(-6).map(entry => ({question:entry.question.trim().slice(0,1000)}))
   return parseChat(await publicRequest('/api/chat', { method: 'POST', body: JSON.stringify({ question: clean, top_k, department, ...(company ? {company} : {}), ...(context.length ? {history:context} : {}) }) }, base, options))

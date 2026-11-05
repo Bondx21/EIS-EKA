@@ -395,7 +395,7 @@ def test_supported_claim_with_invented_quote_is_refused(api, capsys):
 def test_repeated_natural_fragments_and_followups_use_server_resolved_quotes(api):
     text = 'Toyota describes production. Just-in-Time makes only what is needed when it is needed. Workers inspect machines.'
     assert add_text(api, title='Production fixture', text=text).status_code == 200
-    def generate(client, prompt, schema, model):
+    def generate(client, prompt, schema, model, **kwargs):
         options = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
         selected = next(item for item in options if 'Just-in-Time' in item['quote'])
         value = {'supported': True, 'answer': selected['quote'] + ' [S1]', 'supports': [
