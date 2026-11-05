@@ -183,7 +183,7 @@
 .chat-first-layout .ask-disclaimer { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 10px; color: var(--subtle); margin: 20px auto 0; max-width: 660px; }
 .chat-first-layout .ask-disclaimer > svg { flex-shrink: 0; }
 .chat-first-layout .chat-api-note { margin-bottom: 16px; font-size: 12px; }
-.chat-first-layout.ask-layout-thread .ask-main { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 20px 0 14px; }
+.chat-first-layout.ask-layout-thread .ask-main { display: flex; flex-direction: column; width: 100%; max-width: none; margin-inline: 0; height: 100%; min-height: 0; padding: 20px 0 14px; }
 .chat-first-layout .thread-scroll { flex: 1; min-height: 0; max-height: none; padding: 8px 8px 22px 0; margin: 0 -8px 0 0; overflow-y: auto; scrollbar-width: thin; }
 .chat-first-layout .conversation-thread { gap: 34px; padding: 2px 0 12px; }
 .chat-first-layout .chat-message { border: 0; border-radius: 0; background: transparent; padding: 0; animation: eka-chat-arrive 300ms cubic-bezier(.2,.8,.2,1) both; }
@@ -241,6 +241,17 @@
 .chat-first-layout .followup-button { background: transparent; border-color: var(--border-soft); border-radius: 18px; font-size: 10px; padding: 8px 12px; align-items: center; }
 .chat-first-layout .followup-button:hover { color: var(--text); border-color: var(--border); background: var(--surface); }
 .chat-first-layout.ask-layout-thread .ask-disclaimer { margin-top: 9px; font-size: 9px; }
+/* Active chats use the full workspace; prose has its own reading measure. */
+.chat-first-layout.ask-layout-thread .conversation-thread,
+.chat-first-layout.ask-layout-thread .thread-bottom-area,
+.chat-first-layout.ask-layout-thread .followup-section,
+.chat-first-layout.ask-layout-thread .chat-composer-dock { width: 100%; min-width: 0; }
+@media (min-width: 901px) {
+  .chat-first-layout.ask-layout-thread .message-assistant .message-body,
+  .chat-first-layout.ask-layout-thread .message-assistant .answer-next-step,
+  .chat-first-layout.ask-layout-thread .message-assistant .answer-technical { max-width: 1080px; }
+  .chat-first-layout.ask-layout-thread .message-user { max-width: min(85%, 1100px); }
+}
 .chat-evidence-dialog {
   position: fixed;
   inset: 0 0 0 auto;

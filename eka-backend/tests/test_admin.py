@@ -376,14 +376,35 @@ def test_company_scope_and_citation_provenance_survive_database(api):
     assert catalogue["companies"] == ["Ford", "Toyota"]
 
 
-def test_supported_claim_with_invented_quote_is_refused(api):
+def test_supported_claim_with_invented_quote_is_refused(api, capsys):
     assert add_text(api).status_code == 200
     decision = {"supported": True, "answer": "Workers must wear steel boots. [S1]", "supports": [{"source_id": "S1", "quote": "Workers must wear steel boots"}], "missing_information": ""}
     api.monkeypatch.setattr(api.main, "client", SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(text=json.dumps(decision)))))
     response = api.client.post("/api/chat", headers=api.auth, json={"question": "What must workers wear?"}).json()
     assert response["grounded"] is False
     assert response["refusal_reason"] == "invalid_evidence"
+    assert response["validation_error"] == "quote_mismatch"
+    logs = capsys.readouterr().out
+    assert 'quote_mismatch' in logs and 'steel boots' not in logs
     assert response["sources"]
+
+
+def test_repeated_natural_fragments_and_followups_use_server_resolved_quotes(api):
+    text = 'Toyota describes production. Just-in-Time makes only what is needed when it is needed. Workers inspect machines.'
+    assert add_text(api, title='Production fixture', text=text).status_code == 200
+    def generate(client, prompt, schema, model):
+        options = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
+        selected = next(item for item in options if 'Just-in-Time' in item['quote'])
+        value = {'supported': True, 'answer': selected['quote'] + ' [S1]', 'supports': [
+            {'source_id': selected['source_id'], 'quote_id': selected['quote_id'], 'quote': ''}], 'missing_information': ''}
+        return SimpleNamespace(text=json.dumps(value)), 'offline-fixture-model'
+    api.monkeypatch.setattr(api.main, 'generate_structured', generate)
+    for question, history in [('Just in time', []), ('produce only when needed', []),
+                              ('Benefits?', [{'question': 'What is JIT production?'}])]:
+        for _ in range(2):
+            response = api.client.post('/api/chat', headers=api.auth, json={'question': question, 'history': history}).json()
+            assert response['grounded'] and response['validation_error'] is None
+            assert response['sources'][0]['excerpt'] == text
 
 
 def test_audit_endpoint_admin_only_and_never_contains_credentials(api):

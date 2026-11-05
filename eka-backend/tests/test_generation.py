@@ -21,7 +21,7 @@ def test_fallback_only_when_model_or_provider_capacity_is_unavailable(monkeypatc
         return SimpleNamespace(text='{}')
     result, model = generate_structured(SimpleNamespace(models=SimpleNamespace(generate_content=generate)), 'fixture prompt', {'type': 'object'})
     assert model == 'gemini-3.1-flash-lite' and len(called) == 2
-    assert called[0]['config'].temperature is None
+    assert called[0]['config'].temperature == 0.2
     assert called[0]['config'].http_options.timeout == 50000
     assert called[0]['config'].http_options.retry_options.attempts == 1
 

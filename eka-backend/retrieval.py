@@ -24,18 +24,40 @@ ACRONYM_PHRASES = {'jit': 'Just-in-Time', 'tps': 'Toyota Production System',
     'sop': 'standard operating procedure', 'tpm': 'total productive maintenance',
     'qc': 'quality control', 'qa': 'quality assurance', 'ehs': 'environment health and safety'}
 
+TOPIC_PATTERNS = (
+    (r'\bjust[\s\-‐-―]+in[\s\-‐-―]+time\b', 'Just-in-Time'),
+    (r'\b(?:make|produce|manufacture)\s+(?:only\s+)?(?:what(?:\s+is)?\s+needed|when\s+needed)\b', 'Just-in-Time'),
+    (r'\b(?:safety|protective)\s+gear\b', 'personal protective equipment'),
+)
+
+
+def topic_query(question):
+    """Terminology hints improve lookup; they never establish source facts."""
+    question = normalise(question)
+    query = re.sub(r'\b(' + '|'.join(ACRONYM_PHRASES) + r')\b',
+                   lambda match: match.group(0) + ' (' + ACRONYM_PHRASES[match.group(0).casefold()] + ')', question, flags=re.I)
+    topics = [phrase for pattern, phrase in TOPIC_PATTERNS if re.search(pattern, question, re.I)]
+    for phrase in dict.fromkeys(topics):
+        if phrase.casefold() not in query.casefold():
+            query += '\nTopic lookup hint: ' + phrase
+    explicit_topic = bool(topics or re.search(r'\b(' + '|'.join(ACRONYM_PHRASES) + r')\b', question, re.I))
+    return query, explicit_topic
+
 
 def question_context(question, history=None):
     """Expand terminology and use prior questions only for deictic follow-ups."""
     question = normalise(question)
-    query = re.sub(r'\b(' + '|'.join(ACRONYM_PHRASES) + r')\b',
-                   lambda match: match.group(0) + ' (' + ACRONYM_PHRASES[match.group(0).casefold()] + ')', question, flags=re.I)
+    query, explicit_topic = topic_query(question)
     prior = [normalise(item.get('question', '')) for item in (history or []) if isinstance(item, dict)]
     prior = [item for item in prior if item][-6:]
-    followup = bool(re.search(r'\b(it|its|that|this|those|these|they|their|them|more|example|examples|advantages|disadvantages)\b', question, re.I)) or len(tokens(question)) <= 1
+    followup = not explicit_topic and (bool(re.search(r'\b(it|its|that|this|those|these|they|their|them|more|example|examples|advantages|benefits|disadvantages|drawbacks)\b', question, re.I)) or not tokens(question))
     if prior and followup:
         # A prior question supplies a topic, never facts or generated answer text.
-        query += '\nPrior question topic: ' + prior[-1][:2000]
+        prior_question = prior[-1][:2000]
+        query += '\nPrior question topic: ' + prior_question
+        expanded_prior, _ = topic_query(prior_question)
+        if expanded_prior != prior_question:
+            query += '\nPrior topic lookup hint: ' + expanded_prior
     return query, prior
 
 

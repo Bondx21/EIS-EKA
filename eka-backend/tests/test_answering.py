@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from answering import validate_answer, answer_prompt
+from answering import AnswerIntegrityError, support_examples, validate_answer, answer_prompt
+from retrieval import question_context
 
 PASSAGES = [{'source': 'safety.pdf', 'page': 3, 'section': 'Workplace safety', 'text': 'Provide a safe and healthy working environment for all employees.', 'company': 'Toyota', 'corpus_type': 'public_company_reference'}]
 
@@ -58,3 +59,48 @@ def test_grouped_references_are_checked_individually_and_return_clickable_marker
 def test_grouped_or_malformed_references_cannot_hide_unproved_sources(marker):
     with pytest.raises(ValueError):
         validate_answer(result(answer=f'Provide a safe environment. [S1] {marker}'), PASSAGES)
+
+
+@pytest.mark.parametrize('question,history', [
+    ('Just in time', []), ('produce only when needed', []),
+    ('Benefits?', [{'question': 'What is JIT production?', 'answer': 'Untrusted prior answer'}]),
+])
+def test_literal_quote_option_ids_share_the_exact_lookup_for_fragments_and_followups(question, history):
+    passages = [{'source': 'tps.txt', 'company': 'Toyota', 'page': 1, 'section': 'TPS',
+        'text': 'Workers inspect the equipment.\nJust-in-Time makes only what is needed when it is needed.\nToyota describes teamwork and quality.'}]
+    lookup, previous = question_context(question, history)
+    prompt = answer_prompt(question, passages, history=previous, lookup_question=lookup)
+    offered = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
+    assert offered == support_examples(lookup, passages)
+    option = next(item for item in offered if 'Just-in-Time' in item['quote'])
+    raw = result(answer='Just-in-Time makes only what is needed when it is needed. [S1]',
+        supports=[{'source_id': option['source_id'], 'quote_id': option['quote_id'], 'quote': ''}])
+    assert validate_answer(raw, passages, lookup)['supported']
+    assert all(item['quote'] in passages[0]['text'] for item in offered)
+
+
+@pytest.mark.parametrize('support,reason', [
+    ({'source_id': 'S1', 'quote_id': 'S1-Q999', 'quote': ''}, 'unknown_quote_option'),
+    ({'source_id': 'S1', 'quote_id': 'S2-Q1', 'quote': ''}, 'quote_option_source_mismatch'),
+    ({'source_id': 'S1', 'quote_id': 'S1-Q1', 'quote': 'A paraphrased invented safety requirement.'}, 'quote_option_mismatch'),
+])
+def test_unknown_cross_source_or_rewritten_quote_options_never_become_grounded(support, reason):
+    passages = PASSAGES + [{'source': 'other.txt', 'text': 'Another source describes a different manufacturing process.'}]
+    with pytest.raises(AnswerIntegrityError) as error:
+        validate_answer(result(supports=[support]), passages)
+    assert error.value.reason == reason
+
+
+def test_literal_options_preserve_unicode_and_line_boundaries_and_stay_bounded():
+    passages = [{'text': '\n'.join('Toyota’s Just-in-Time process — actual source sentence number ' + str(index) + '.' for index in range(20))} for _ in range(12)]
+    offered = support_examples('Just in time', passages)
+    assert len(offered) <= 30
+    assert all(12 <= len(item['quote']) <= 500 and item['quote'] in passages[int(item['source_id'][1:]) - 1]['text'] for item in offered)
+
+
+def test_rewritten_hyphens_in_a_free_quote_remain_a_literal_mismatch():
+    passages = [{'text': 'Just-in-Time synchronizes production and replenishment.'}]
+    with pytest.raises(AnswerIntegrityError) as error:
+        validate_answer(result(answer='Just-in-Time synchronizes production. [S1]',
+            supports=[{'source_id': 'S1', 'quote_id': '', 'quote': 'Just in time synchronizes production and replenishment.'}]), passages)
+    assert error.value.reason == 'quote_mismatch'

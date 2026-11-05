@@ -26,7 +26,7 @@ from google.genai import types
 from admin_security import AdminAuth, ReaderAuth, SourceBodyGuard, AdminNoStore
 from knowledge_store import KnowledgeStore, SourceRecord, DuplicateSourceError
 from retrieval import normalise, split_passages, hybrid_rank, source_questions, question_context
-from answering import ANSWER_SCHEMA, answer_prompt, validate_answer
+from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
 from kaizen import run_kaizen, DEFAULT_MODEL as DEFAULT_KAIZEN_MODEL
@@ -114,6 +114,7 @@ class ChatResponse(BaseModel):
     department_scope: Optional[str] = None
     service_error: Optional[str] = None
     model_used: Optional[str] = None
+    validation_error: Optional[str] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -519,7 +520,7 @@ def admin_reindex(x_admin_key: Optional[str] = Header(default=None)):
     count = rebuild_index()
     return {"status": "reindexed", "indexed_sections": count, "documents": len(set(item["source"] for item in chunks))}
 
-def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None):
+def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None, validation_error=None, model_used=None):
     messages = {
         "empty_knowledge_base": "There are no indexed sources yet. Ask an administrator to add documents.",
         "index_unavailable": "The source database is available, but its search index is not ready. Ask an administrator to check indexing and Gemini settings.",
@@ -531,7 +532,8 @@ def refusal(reason, sources=None, suggestions=None, company=None, department=Non
     }
     return ChatResponse(answer=messages.get(reason, messages["insufficient_evidence"]), grounded=False,
                         refusal_reason=reason, sources=sources or [], suggested_questions=suggestions or [], scope=company,
-                        department_scope=department, service_error=service_error)
+                        department_scope=department, service_error=service_error,
+                        validation_error=validation_error, model_used=model_used)
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
@@ -564,12 +566,16 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         for hit in hits for item in [hit["chunk"]]]
     suggestions = source_questions(selected, company)
     try:
-        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department), ANSWER_SCHEMA, GENERATION_MODEL)
-        decision = validate_answer(result.text or "", selected)
-    except ValueError:
-        return refusal("invalid_evidence", sources, suggestions, company, department)
+        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
     except Exception as error:
         return refusal("generation_error", sources, suggestions, company, department, diagnostic('generation_failed', error, GENERATION_MODEL))
+    try:
+        decision = validate_answer(result.text or "", selected, search_question)
+    except (ValueError, TypeError) as error:
+        reason = error.reason if isinstance(error, AnswerIntegrityError) else 'invalid_answer_json'
+        print(json.dumps({'operation': 'answer_validation', 'reason': reason}))
+        return refusal("invalid_evidence", sources, suggestions, company, department,
+                       validation_error=reason, model_used=model_used)
     if not decision["supported"]:
         return refusal("insufficient_evidence", sources, suggestions, company, department)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,

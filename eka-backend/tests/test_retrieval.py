@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from retrieval import split_passages, bm25, hybrid_rank
+from retrieval import split_passages, bm25, hybrid_rank, question_context
 
 
 def test_passages_keep_complete_words_and_paragraphs():
@@ -38,3 +38,27 @@ def test_nonfinite_and_duplicate_results_are_excluded():
     chunks = [{'text': 'A supplier safety rule.'}, {'text': 'A supplier safety rule.'}, {'text': 'Different safety rule.'}]
     hits = hybrid_rank('Safety rule', chunks, [.8, .9, float('nan')])
     assert len(hits) == 1
+
+
+def test_natural_production_fragments_keep_the_topic_and_department_scope():
+    chunks = [
+        {'text': 'Just-in-Time synchronizes production and replenishment.', 'company': 'Toyota', 'department_ids': ['production']},
+        {'text': 'Just-in-Time is discussed in a restricted finance note.', 'company': 'Toyota', 'department_ids': ['finance']},
+        {'text': 'Just-in-Time is discussed by another company.', 'company': 'Ford', 'department_ids': ['production']},
+    ]
+    for fragment in ['Just in time', 'just–in–time', 'produce only when needed', 'make only what is needed']:
+        query, _ = question_context(fragment)
+        assert 'Just-in-Time'.casefold() in query.casefold()
+        hits = hybrid_rank(query, chunks, [.1, .99, .99], company='Toyota', department='production')
+        assert [item['chunk'] for item in hits] == chunks[:1]
+
+
+def test_short_followups_inherit_a_topic_but_explicit_new_topics_do_not():
+    previous = [{'question': 'What is JIT production?', 'answer': 'PRIVATE-INVENTED-ANSWER'}]
+    for followup in ['Benefits?', 'Examples?', 'Why?']:
+        query, history = question_context(followup, previous)
+        assert 'Just-in-Time' in query and 'PRIVATE-' not in query
+        assert history == ['What is JIT production?']
+    for standalone in ['Safety', 'JIT', 'produce only when needed']:
+        query, _ = question_context(standalone, previous)
+        assert 'Prior question topic' not in query
