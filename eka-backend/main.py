@@ -30,6 +30,7 @@ from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, source
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
 from conversation import conversation_turn, plan_conversation
+from chat_generation import bounded_client
 from kaizen import run_kaizen, DEFAULT_MODEL as DEFAULT_KAIZEN_MODEL
 
 load_dotenv()
@@ -697,8 +698,8 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         remaining_ms = int((110 - (time.monotonic() - started)) * 1000)
         if remaining_ms < 2000:
             raise TimeoutError('Chat request budget exhausted')
-        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL,
-            timeout_ms=min(45000, remaining_ms // 2))
+        result, model_used = generate_structured(bounded_client(require_client(), min(45000, remaining_ms // 2)),
+            answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
     except Exception as error:
         failure = diagnostic('generation_failed', error, GENERATION_MODEL)
         local_error = isinstance(error, (TypeError, ValueError, AttributeError, KeyError))

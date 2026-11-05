@@ -1,6 +1,9 @@
 """Controlled planning fixtures only; no live provider or public search calls."""
 import json
+import io
+import os
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -200,3 +203,77 @@ class CallTests(unittest.TestCase):
                 plan_conversation(client, 'topic', corpus(), **options)
         with self.assertRaises(ValueError):
             plan_conversation(client, 'topic', [])
+
+    def test_explicit_unavailable_failures_get_one_fallback_using_only_remaining_budget(self):
+        for code, status in [(404, None), (503, None), (None, 'NOT_FOUND'), (None, 'UNAVAILABLE')]:
+            with self.subTest(code=code, status=status):
+                calls, clock, logs = [], [0.0], io.StringIO()
+                error = RuntimeError('PRIVATE-PROVIDER-BODY')
+                error.code, error.status = code, status
+                def generate(**options):
+                    calls.append(options)
+                    clock[0] += 2.0
+                    if len(calls) == 1:
+                        raise error
+                    return SimpleNamespace(text=search())
+                client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+                with patch('conversation.time.monotonic', side_effect=lambda: clock[0]), \
+                     patch('conversation._planning_config', side_effect=lambda milliseconds, limit: {'timeout': milliseconds, 'attempts': 1}), \
+                     patch.dict(os.environ, {'GEMINI_FALLBACK_MODEL': 'fixture-fallback'}), redirect_stdout(logs):
+                    result = plan_conversation(client, 'confidentiality', corpus(), model='fixture-primary')
+                self.assertEqual([call['model'] for call in calls], ['fixture-primary', 'fixture-fallback'])
+                self.assertEqual([call['config']['timeout'] for call in calls], [18_000, 16_000])
+                self.assertEqual(result['model_used'], 'fixture-fallback')
+                self.assertIn('fixture-primary', logs.getvalue())
+                self.assertNotIn('PRIVATE-PROVIDER-BODY', logs.getvalue())
+
+    def test_quota_auth_request_schema_and_timeout_errors_never_switch_planner_models(self):
+        for code in [400, 401, 403, 429, 500, 504, None]:
+            with self.subTest(code=code):
+                calls = []
+                error = TimeoutError('offline timeout') if code is None else RuntimeError('PRIVATE-PROVIDER-BODY')
+                error.code = code
+                def fail(**options):
+                    calls.append(options)
+                    raise error
+                client = SimpleNamespace(models=SimpleNamespace(generate_content=fail))
+                with patch('conversation._planning_config', return_value={'tools': []}), redirect_stdout(io.StringIO()), self.assertRaises(Exception):
+                    plan_conversation(client, 'water', corpus())
+                self.assertEqual(len(calls), 1)
+        calls = []
+        def invalid(**options):
+            calls.append(options)
+            return SimpleNamespace(text=search(passage_ids=['C999']))
+        with patch('conversation._planning_config', return_value={'tools': []}), redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            plan_conversation(SimpleNamespace(models=SimpleNamespace(generate_content=invalid)), 'water', corpus())
+        self.assertEqual(len(calls), 1)
+
+    def test_exhausted_deadline_does_not_start_a_fallback(self):
+        calls, clock = [], [0.0]
+        error = RuntimeError('offline unavailable')
+        error.code = 503
+        def fail(**options):
+            calls.append(options)
+            clock[0] = 17.5
+            raise error
+        with patch('conversation.time.monotonic', side_effect=lambda: clock[0]), \
+             patch('conversation._planning_config', return_value={'tools': []}), redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
+            plan_conversation(SimpleNamespace(models=SimpleNamespace(generate_content=fail)), 'water', corpus())
+        self.assertEqual(len(calls), 1)
+
+    def test_second_failure_reports_actual_fallback_model_without_more_attempts(self):
+        calls, clock, logs = [], [0.0], io.StringIO()
+        def fail(**options):
+            calls.append(options)
+            clock[0] += 1.0
+            error = RuntimeError('PRIVATE-PROVIDER-BODY')
+            error.code = 503
+            raise error
+        with patch('conversation.time.monotonic', side_effect=lambda: clock[0]), \
+             patch('conversation._planning_config', return_value={'tools': []}), \
+             patch.dict(os.environ, {'GEMINI_FALLBACK_MODEL': 'fixture-fallback'}), redirect_stdout(logs), self.assertRaises(RuntimeError) as failure:
+            plan_conversation(SimpleNamespace(models=SimpleNamespace(generate_content=fail)), 'water', corpus(), model='fixture-primary')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(failure.exception._eka_model_used, 'fixture-fallback')
+        self.assertIn('fixture-fallback', logs.getvalue())
+        self.assertNotIn('PRIVATE-PROVIDER-BODY', logs.getvalue())

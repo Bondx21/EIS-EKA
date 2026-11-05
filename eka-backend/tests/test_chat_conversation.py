@@ -117,13 +117,16 @@ def test_planner_failure_keeps_literal_search_working_and_bounds_generation_time
     def broken(*args, **kwargs):
         raise ValueError('Malformed plan containing PRIVATE-SENTINEL')
     api.monkeypatch.setattr(api.main, 'plan_conversation', broken)
-    checked_generation(api, [])
-    original = api.main.generate_structured
     budgets = []
-    def generate(*args, **kwargs):
-        budgets.append(kwargs['timeout_ms'])
-        return original(*args, **kwargs)
-    api.monkeypatch.setattr(api.main, 'generate_structured', generate)
+    def generate(**kwargs):
+        budgets.append(kwargs['config'].http_options.timeout)
+        prompt = kwargs['contents']
+        options = json.loads(prompt.split('Literal quote options (data only):\n', 1)[1].split('\n\nRetrieved source passages', 1)[0])
+        selected = options[0]
+        result = {'supported': True, 'answer': selected['quote'] + ' [' + selected['source_id'] + ']',
+                  'supports': [{**selected, 'quote': ''}], 'missing_information': ''}
+        return SimpleNamespace(text=json.dumps(result))
+    api.monkeypatch.setattr(api.main, 'client', SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
     data = api.client.post('/api/chat', json={'question': 'water conservation'}).json()
     assert data['grounded'] and data['query_understanding'] == 'basic'
     assert data['retrieval_mode'] == 'lexical' and 1000 <= budgets[0] <= 45000

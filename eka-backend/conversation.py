@@ -6,10 +6,13 @@ passages are mapped back to the original input objects after strict validation.
 """
 import copy
 import json
+import os
 import re
+import time
 from collections import OrderedDict
 
 from retrieval import normalise
+from generation import diagnostic
 
 MAX_CONTEXT_CHARS = 100_000
 MAX_CONTEXT_PASSAGES = 256
@@ -282,7 +285,7 @@ def _planning_config(timeout_ms, limit):
 
 def plan_conversation(client, question, passages, history=None, model=DEFAULT_MODEL,
                       timeout_ms=18_000, limit=5):
-    """Make one optional bounded model call; exceptions let the caller fall back."""
+    """Plan within one deadline, with one fallback only for explicit 404/503."""
     if not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or not 1000 <= timeout_ms <= MAX_PLAN_SECONDS * 1000:
         raise ValueError('invalid_planner_timeout')
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10:
@@ -292,9 +295,43 @@ def plan_conversation(client, question, passages, history=None, model=DEFAULT_MO
     prompt = planning_prompt(question, context, history, limit)
     if not context['id_to_passage']:
         raise ValueError('empty_planner_context')
-    reply = client.models.generate_content(model=model, contents=prompt,
-        config=_planning_config(timeout_ms, limit))
+    deadline = time.monotonic() + timeout_ms / 1000
+
+    def attempt(selected_model, milliseconds):
+        try:
+            response = client.models.generate_content(model=selected_model, contents=prompt,
+                config=_planning_config(milliseconds, limit))
+            if time.monotonic() > deadline:
+                raise TimeoutError('conversation_planning_timeout')
+            return response
+        except Exception as error:
+            try:
+                error._eka_model_used = selected_model
+            except Exception:
+                pass
+            diagnostic('conversation_planning', error, selected_model)
+            raise
+
+    used_model = model
+    try:
+        reply = attempt(model, timeout_ms)
+    except Exception as error:
+        allowed = getattr(error, 'code', None) in (404, 503) or getattr(error, 'status', None) in ('NOT_FOUND', 'UNAVAILABLE')
+        fallback = os.getenv('GEMINI_FALLBACK_MODEL', 'gemini-3.1-flash-lite').strip()
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if not allowed or not fallback or fallback == model or len(fallback) > 120 or remaining_ms < 1000:
+            raise
+        used_model = fallback
+        reply = attempt(fallback, min(remaining_ms, timeout_ms))
     raw = reply.get('text') if isinstance(reply, dict) else getattr(reply, 'text', None)
-    plan = validate_plan(raw, context, limit)
-    plan['model_used'] = model
+    try:
+        plan = validate_plan(raw, context, limit)
+    except (ValueError, TypeError) as error:
+        try:
+            error._eka_model_used = used_model
+        except Exception:
+            pass
+        print(json.dumps({'operation': 'conversation_plan_validation', 'reason': 'invalid_plan', 'model': used_model}))
+        raise
+    plan['model_used'] = used_model
     return plan
