@@ -2,7 +2,7 @@
 
 ## Department and Kaizen upgrade — 5 November 2026
 
-The new frontend was checked separately from the historical release below. Strict TypeScript passed; 110 tests across 11 files passed using installed Vitest/jsdom with Node 26 web-storage disabled for worker compatibility. The production Vite build passed with 64 modules. The normal configuration-bundling command remains affected by this host's esbuild parent-directory sandbox limitation; inline equivalent configuration was used without changing production logic.
+The new frontend was checked separately from the historical release below. Strict TypeScript passed; 122 tests across 11 files passed using installed Vitest/jsdom with Node 26 web-storage disabled for worker compatibility. These include Wikimedia quotation/provenance rendering, valid and unsafe optional license URLs, metadata aliases, actual research-provider labels and unchanged Google research-summary labeling. The production Vite build passed with 64 modules. The normal configuration-bundling command remains affected by this host's esbuild parent-directory sandbox limitation; inline equivalent configuration was used without changing production logic.
 
 A local headless browser fixture test verified public-source exclusion, employee sign-in and scoped chat, bounded follow-up questions, no private answer/excerpt storage, logout clearing including a delayed private response, preserved public history, administrator source metadata/entry, Kaizen evidence and missing-metric presentation, and 1440px desktop/390px mobile layouts without horizontal overflow or runtime errors. Screenshots use explicit QA fixtures confined to scratch scripts; they do not show real research results or fabricated production data.
 

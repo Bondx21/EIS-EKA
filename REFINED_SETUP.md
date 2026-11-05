@@ -6,6 +6,8 @@ Public references remain open. New uploads default to private. Configure real em
 
 Kaizen derives company context from accessible local documents and performs bounded public research. It separates local evidence, web evidence, and proposed improvements. Numeric charts require comparable cited measurements; policy documents alone cannot establish business performance or a market rank. See `eka-backend/KAIZEN.md` and `eka-frontend/docs/DEPARTMENTS_AND_KAIZEN.md` for contracts, privacy and limits.
 
+The default public research source is Wikipedia (`EKA_KAIZEN_RESEARCH_PROVIDER=wikimedia`), with actual article quotations, revision links and licenses. This avoids requiring Google Search allowance for the educational demo. Ordinary Gemini generation still uses the existing server key. An account with Search allowance can explicitly choose `google_search` later. Encyclopedia sources do not replace current company measurements or primary business reports.
+
 This release uses the uppercase name **EKA — Enterprise Knowledge Assistant**, a custom SVG identity, a cleaner answer experience, a real SQLite database, and four attributed Toyota public manufacturing references.
 
 ## What changed

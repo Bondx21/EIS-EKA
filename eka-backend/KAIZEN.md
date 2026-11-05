@@ -1,5 +1,9 @@
 # Kaizen strategic analysis
 
+The deployed default is `EKA_KAIZEN_RESEARCH_PROVIDER=wikimedia`; the optional `google_search` mode below remains supported. Wikimedia mode uses one 35-second no-tools public title-proposal call, up to 20 seconds for six verified articles from fixed official Wikipedia HTTPS endpoints, then one 45-second no-tools analysis call with five seconds reserved for validation. It needs no Google Search allowance, honors Wikimedia throttling, and keeps a bounded public revision cache. Private excerpts and raw questions/history never enter the title-proposal or HTTP steps.
+
+Model-proposed titles and lookup roles are not evidence. The selected company's corporate identity must be verified in the fetched article; comparator company and industry/product overlap must be supported by both cited articles. Cases need an actual implemented organization example; generic technique articles remain background. W evidence in this mode contains literal extracted quotations with revision permalinks, retrieval dates, attribution and actual Creative Commons license metadata. This is distinct from Google provider-grounded generated research text.
+
 Kaizen is separate from the document-only EKA answer flow. It combines accessible company reference passages with cited public research, offers qualitative competitor comparisons and practical improvement proposals, and produces numerical charts only when comparable observations pass validation. The selected company comes from actual authorized SQLite source metadata; the initial public source pack identifies Toyota Motor Corporation. Policy and philosophy references establish documented approaches, rather than operating performance, financial standing, or a market rank.
 
 ## Integration contract
@@ -8,7 +12,8 @@ The API integration owns authentication, department selection, request validatio
 
 ```python
 run_kaizen(client, sources, chunks, company, question,
-           conversation_context=None, model="gemini-3.1-flash-lite")
+           conversation_context=None, model="gemini-3.1-flash-lite",
+           research_mode="wikimedia")
 ```
 
 `sources` contains actual source metadata: `document`, `title`, `company`, `source_url`, `published_at`, `corpus_type`, `visibility`, and department metadata. `chunks` contains `source`/`document`, `company`, `text`, `page`, and related source metadata. Source-record objects or dictionaries are accepted. Prior context consists of at most four **questions only**; prior generated answers are not treated as evidence. The module does not load a broader store, inspect credentials, import `main`, or widen access.

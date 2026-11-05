@@ -17,8 +17,8 @@ def public_source(api):
 
 
 def fake_research(api, captures):
-    def run(client, sources, chunks, company, question, conversation_context=None, model=None):
-        captures.append({'sources': sources, 'chunks': chunks, 'company': company, 'history': conversation_context, 'model': model})
+    def run(client, sources, chunks, company, question, conversation_context=None, model=None, research_mode=None):
+        captures.append({'sources': sources, 'chunks': chunks, 'company': company, 'history': conversation_context, 'model': model, 'research_mode': research_mode})
         result = _base_response(company, question)
         result['executive_summary'] = 'Controlled fixture analysis; no live research.'
         return result
@@ -86,7 +86,7 @@ def test_kaizen_two_concurrent_calls_and_release_after_completion(api):
     two_running = threading.Event()
     lock = threading.Lock()
     entered = []
-    def run(client, sources, chunks, company, question, conversation_context=None, model=None):
+    def run(client, sources, chunks, company, question, conversation_context=None, model=None, research_mode=None):
         with lock:
             entered.append(question)
             if len(entered) == 2:
@@ -128,11 +128,14 @@ def test_kaizen_model_is_independent_of_chat_configuration(api):
     public_source(api)
     api.monkeypatch.setattr(api.main, 'KAIZEN_MODEL', 'fixture-configured-search-model')
     api.monkeypatch.setattr(api.main, 'GENERATION_MODEL', 'fixture-separate-chat-model')
+    api.monkeypatch.setattr(api.main, 'KAIZEN_RESEARCH_PROVIDER', 'google_search')
     captures = []
     fake_research(api, captures)
     response = api.client.post('/api/kaizen', json={'question': 'Improve production quality', 'company': 'Public Fixture'})
     assert response.status_code == 200
     assert captures[-1]['model'] == 'fixture-configured-search-model'
+    assert captures[-1]['research_mode'] == 'google_search'
     health = api.client.get('/api/health').json()
     assert health['kaizen_model'] == 'fixture-configured-search-model'
     assert health['generation_model'] == 'fixture-separate-chat-model'
+    assert health['kaizen_research_provider'] == 'google_search'
