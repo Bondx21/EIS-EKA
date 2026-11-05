@@ -1,0 +1,53 @@
+/* Motion supports orientation and feedback; answers appear only after the API responds. */
+@keyframes eka-surface-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes eka-backdrop-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes eka-toast-enter {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+html { scrollbar-color: var(--border) transparent; scrollbar-width: thin; }
+.view-stack > * { animation: eka-surface-enter .42s var(--ease-out) both; }
+.view-stack > :nth-child(2) { animation-delay: .045s; }
+.view-stack > :nth-child(3) { animation-delay: .08s; }
+.view-stack > :nth-child(4) { animation-delay: .11s; }
+.page-heading { animation: eka-surface-enter .3s var(--ease-out) both; }
+.panel, .catalogue-card, .metric, .history-card {
+  transition: background .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+.catalogue-card:hover { border-color: var(--border); }
+.button, .icon-button, .theme-button, .source-tabs button, .followup-button {
+  transition: background .18s ease, border-color .18s ease, color .18s ease,
+    transform .24s var(--ease-out), box-shadow .2s ease;
+}
+.button:not(:disabled):hover { transform: translateY(-1px); }
+.button:not(:disabled):active, .icon-button:not(:disabled):active { transform: scale(.97); }
+.theme-button:not(:disabled):active { transform: scale(.92); }
+.button:disabled, .icon-button:disabled { transform: none; }
+.field input, .field textarea {
+  transition: border-color .2s ease, box-shadow .2s ease, background .2s ease;
+}
+.field input:focus-visible, .field textarea:focus-visible {
+  outline-offset: 2px;
+}
+.source-tabs button.selected { animation: eka-backdrop-enter .2s ease; }
+.answer-technical[open] > dl { animation: eka-surface-enter .22s var(--ease-out); }
+.confirm-dialog[open] { animation: eka-surface-enter .22s var(--ease-out); }
+dialog[open]::backdrop { animation: eka-backdrop-enter .2s ease both; }
+.toast-visible { animation: eka-toast-enter .28s var(--ease-out) both; }
+
+/* Respect the same setting for every animated element, including loading indicators. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

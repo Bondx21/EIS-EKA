@@ -1,11 +1,22 @@
+import { useEffect, useState } from 'react'
+import { fetchDocumentList, type CatalogueDocument } from '../api'
+import type { DepartmentState } from '../hooks/useDepartments'
 import { Badge, EmptyState } from '../components/Ui'
 import { Icon } from '../components/Icon'
 
-export function DepartmentView() {
+export function DepartmentView({departments,apiBase,token,onSelect,openAccess}:{departments:DepartmentState;apiBase:string;token?:string;onSelect:(id:string)=>void;openAccess:()=>void}) {
+  const [catalogue,setCatalogue]=useState<CatalogueDocument[]>([]),[error,setError]=useState('')
+  useEffect(()=>{const controller=new AbortController();setCatalogue([]);setError('');void fetchDocumentList(apiBase,{token,signal:controller.signal}).then(result=>{if(!controller.signal.aborted)setCatalogue(result.catalogue||[])}).catch(problem=>{if(!controller.signal.aborted)setError(problem instanceof Error?problem.message:'The source catalogue could not be loaded.')});return()=>controller.abort()},[apiBase,token])
+  const access=departments.data?.access
   return <div className="view-stack">
-    <div className="section-heading"><div><p className="eyebrow">Knowledge organization</p><h2>Department knowledge</h2><p className="muted">A clear picture of what the current backend supports.</p></div><Badge tone="warning">Filtering unavailable</Badge></div>
-    <section className="panel"><EmptyState icon="department" title="Department filtering is not available yet"><p>The backend accepts a <code>department</code> field, but does not use it to filter retrieval. All indexed chunks are currently tagged <code>general</code>.</p><p>Questions search the same knowledge index. There are no department counts, department restrictions, or separate department libraries to display.</p></EmptyState></section>
-    <section className="panel"><div className="section-heading"><div><h3>What is needed to enable this</h3><p className="muted">These capabilities require changes on the server.</p></div></div><ol className="requirement-list"><li><span className="requirement-number">01</span><div><strong>Document department metadata</strong><p>Assign approved documents and chunks to departments during indexing.</p></div></li><li><span className="requirement-number">02</span><div><strong>Retrieval filtering</strong><p>Apply the selected department before retrieval and expose a metadata endpoint for browsing.</p></div></li><li><span className="requirement-number">03</span><div><strong>Server-side authorization</strong><p>If departments control access, enforce permissions on every API request. A browser selection cannot enforce them.</p></div></li></ol></section>
-    <div className="note"><Icon name="database" /><p>Continue using Ask AI to search the connected index. The frontend does not change the backend's retrieval logic.</p></div>
+    <div className="section-heading"><div><p className="eyebrow">Knowledge organization</p><h2>Find knowledge by department</h2><p className="muted">Choose a department to ask about its sources. Private material follows your signed-in permissions.</p></div><Badge>{access?.role==='admin'?'Admin access':access?.role==='reader'?'Employee access':'Public references'}</Badge></div>
+    {departments.state==='loading'&&<p className="muted" role="status">Loading departments…</p>}
+    {(departments.error||error)&&<div className="note note-warning" role="status"><Icon name="alert"/><p>{departments.error||error}</p></div>}
+    {!access?.authenticated&&<div className="note"><Icon name="shield"/><div><strong>Public sources are available to everyone</strong><p>Sign in for private documents assigned to your departments.</p><button className="text-button" onClick={openAccess}>Employee sign-in<Icon name="arrow-right" size={14}/></button></div></div>}
+    <div className="department-grid">{departments.data?.departments.map(department=>{
+      const sources=catalogue.filter(source=>source.department_ids?.includes(department.id)),indexed=sources.filter(source=>source.status==='indexed'),privateAllowed=access?.role==='admin'||Boolean(access?.department_ids.includes(department.id))
+      return <section className="panel department-card" key={department.id}><div className="section-heading"><Icon name="department" size={24}/><Badge tone={privateAllowed?'success':'neutral'}>{privateAllowed?'Private access enabled':'Public sources'}</Badge></div><h3>{department.name}</h3><p className="muted">{indexed.length} indexed {indexed.length===1?'source':'sources'} available to you{sources.length>indexed.length?` · ${sources.length-indexed.length} pending`:''}</p><p className="department-source-preview">{indexed.slice(0,2).map(source=>source.title||source.document).join(' · ')||'Add or classify sources to build this collection.'}</p><button className="button button-secondary" onClick={()=>onSelect(department.id)}>Ask about {department.name}<Icon name="arrow-right" size={15}/></button></section>
+    })}</div>
+    {departments.state==='ready'&&!departments.data?.departments.length&&<section className="panel"><EmptyState icon="department" title="No departments configured"><p>Your administrator can configure the department registry on the service.</p></EmptyState></section>}
   </div>
 }

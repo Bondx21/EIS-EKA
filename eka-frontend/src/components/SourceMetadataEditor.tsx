@@ -1,0 +1,14 @@
+import { useEffect, useState } from 'react'
+import { AdminError, updateSourceMetadata, type SourceClassification } from '../admin-api'
+import type { CatalogueDocument } from '../api'
+import type { Department } from '../access-api'
+import type { AdminAccess } from '../hooks/useAdminSession'
+import { ClassificationFields } from './ClassificationFields'
+import { Icon } from './Icon'
+export function SourceMetadataEditor({catalogue,departments,admin,base,onSaved}:{catalogue:CatalogueDocument[];departments:Department[];admin:AdminAccess;base:string;onSaved:()=>void}) {
+  const [document,setDocument]=useState(''),[value,setValue]=useState<SourceClassification>({company:'',department_ids:['general'],visibility:'private',title:''}),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+  useEffect(()=>{const source=catalogue.find(source=>source.document===document);if(source)setValue({company:source.company||'',department_ids:source.department_ids||['general'],visibility:source.visibility||'private',title:source.title||source.document});setNotice('')},[document,catalogue])
+  if(!admin.session||!catalogue.length)return null
+  const save=async()=>{const token=admin.session?.access_token;if(!token||busy||!document)return;setBusy(true);setNotice('');try{await updateSourceMetadata(base,token,document,value);setNotice('Source classification updated.');onSaved()}catch(error){if(error instanceof AdminError&&error.status===401)admin.unauthorized(token);setNotice(error instanceof Error?error.message:'Source classification could not be updated.')}finally{setBusy(false)}}
+  return <section className="panel metadata-editor"><div className="section-heading"><div><p className="eyebrow">Admin workspace</p><h3>Classify an existing source</h3><p className="muted">Set its company, departments and approved audience.</p></div><Icon name="settings"/></div><label className="field" htmlFor="metadata-document"><span>Source</span><select id="metadata-document" disabled={busy} value={document} onChange={event=>setDocument(event.target.value)}><option value="">Choose a source</option>{catalogue.map(source=><option key={source.document} value={source.document}>{source.title||source.document} · {source.visibility||'Audience not reported'}</option>)}</select></label>{document&&<form onSubmit={event=>{event.preventDefault();void save()}}><label className="field" htmlFor="metadata-title"><span>Display title</span><input id="metadata-title" required minLength={3} maxLength={120} value={value.title||''} disabled={busy} onChange={event=>setValue({...value,title:event.target.value})}/></label><ClassificationFields value={value} onChange={setValue} departments={departments} disabled={busy} prefix="metadata"/><button className="button" disabled={busy||!value.department_ids.length}>{busy?'Saving…':'Save classification'}</button></form>}{notice&&<p className="admin-notice" role="status">{notice}</p>}</section>
+}

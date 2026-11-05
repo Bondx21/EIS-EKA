@@ -16,16 +16,24 @@ export function sourceDate(value?: string | null): string | null {
   return value
 }
 
-export function answerStatus(grounded?:boolean, reason?:string|null): string {
+export function answerStatus(grounded?:boolean, reason?:string|null,serviceError?:string|null): string {
   if(grounded===true)return 'Grounded in retrieved passages'
   if(grounded!==false)return 'Grounding not recorded'
   if(reason==='index_unavailable')return 'Source indexing is not ready'
+  if(serviceError==='quota_exhausted')return 'Answer service quota reached'
+  if(serviceError==='model_unavailable')return 'Configured answer model unavailable'
+  if(serviceError==='provider_access_denied')return 'Answer service access unavailable'
   if(['embedding_error','llm_error','generation_error','invalid_evidence'].includes(reason || ''))return 'Answer temporarily unavailable'
   if(reason==='unknown_company')return 'Company scope unavailable'
   return 'No supported answer yet'
 }
 
-export function answerGuidance(reason?:string|null, sourceCount=0): string {
+export function answerGuidance(reason?:string|null, sourceCount=0,serviceError?:string|null): string {
+  if(serviceError==='quota_exhausted')return 'The answer provider has reached its quota. Your administrator can check the server billing or quota; adding sources will not resolve this limit.'
+  if(serviceError==='model_unavailable')return 'The configured model is not available to this service. Your administrator can check the server model selection and permitted fallback.'
+  if(serviceError==='provider_access_denied')return 'The provider denied server access. Your administrator can check the API credential and model permissions.'
+  if(serviceError==='provider_request_invalid')return 'The provider could not accept the configured model request. Your administrator can check the server model settings.'
+  if(serviceError==='provider_unavailable')return 'The answer provider is temporarily unavailable. Please try again shortly; your company sources remain available.'
   if(reason==='index_unavailable')return 'The selected sources are saved, but their search index is not ready. Check the source catalogue and retry after indexing completes.'
   if(reason==='unknown_company')return 'This company scope is not available. Choose a company from the current list or search all indexed sources.'
   if(['embedding_error','llm_error','generation_error','invalid_evidence'].includes(reason || ''))return 'The service could not complete this answer reliably. Check the connection or try again shortly; adding documents may not resolve a service error.'

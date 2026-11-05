@@ -9,4 +9,4 @@ export interface HealthState {
   waking?: boolean
 }
 export type Toast = (message: string) => void
-export type View = 'ask' | 'library' | 'department' | 'history' | 'access' | 'analytics' | 'settings'
+export type View = 'ask' | 'kaizen' | 'library' | 'department' | 'history' | 'access' | 'analytics' | 'settings'

@@ -1,5 +1,11 @@
 # EKA — refined manufacturing knowledge workspace
 
+Version 4 preserves the current animated dashboard and adds natural topic questions and follow-ups, department classification, server-enforced employee access, source metadata editing, and Kaizen research. The public dashboard uses its stable Cloudflare proxy automatically; visitors do not need to enter a Render URL. The existing share address is https://eis-knowledge-dashboard.akhandbharat080.workers.dev/ .
+
+Public references remain open. New uploads default to private. Configure real employee IDs and password hashes with `eka-backend/setup_reader.py`, then set the resulting entries in Render's server-only `READER_ACCOUNTS_JSON`. Empty `[]` keeps employee sign-in disabled. Existing administrator access continues to manage all documents.
+
+Kaizen derives company context from accessible local documents and performs bounded public research. It separates local evidence, web evidence, and proposed improvements. Numeric charts require comparable cited measurements; policy documents alone cannot establish business performance or a market rank. See `eka-backend/KAIZEN.md` and `eka-frontend/docs/DEPARTMENTS_AND_KAIZEN.md` for contracts, privacy and limits.
+
 This release uses the uppercase name **EKA — Enterprise Knowledge Assistant**, a custom SVG identity, a cleaner answer experience, a real SQLite database, and four attributed Toyota public manufacturing references.
 
 ## What changed
@@ -63,7 +69,7 @@ Use one backend process/instance. [Persistent disks require a paid Render servic
 6. In `eka-frontend/`, the supplied `dist/` is already built. Run `npx wrangler deploy --assets ./dist` using the account that owns your Worker subdomain. Rebuild only after changing frontend source/build settings.
 7. Test Settings, the real catalogue, Toyota question suggestions, admin sign-in/upload and logout. Deploying only the dashboard leaves the new backend capabilities unavailable.
 
-No remote deployment was performed while preparing this release. The included validation record separates offline retrieval, controlled API/browser tests, and live Gemini testing.
+Validate the actual shared link after deployment. Offline tests and browser fixtures establish contracts and access behavior; they do not establish live Gemini generation, Search availability or real-world recommendation accuracy.
 
 ## Database and evaluation commands
 

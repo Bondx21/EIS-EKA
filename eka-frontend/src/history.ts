@@ -17,6 +17,9 @@ export interface Msg {
   feedback?: 'up' | 'down'
   suggestedQuestions?: string[]
   scope?: string | null
+  departmentScope?: string | null
+  serviceError?: string | null
+  modelUsed?: string | null
 }
 
 export interface Convo {
@@ -27,6 +30,9 @@ export interface Convo {
   messages: Msg[]
   apiBase?: string
   company?: string | null
+  department?: string | null
+  privateAccess?: boolean
+  privateSessionId?: string
 }
 
 export const uid = (): string => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
@@ -49,6 +55,9 @@ function normalizeMessage(value: unknown, fallbackTime: number): Msg | null {
   if (value.feedback === 'up' || value.feedback === 'down') message.feedback = value.feedback
   if (Array.isArray(value.suggestedQuestions)) message.suggestedQuestions = value.suggestedQuestions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 3 && entry.length <= 2000).slice(0,4)
   if (typeof value.scope === 'string' || value.scope === null) message.scope = value.scope
+  if (typeof value.departmentScope === 'string' || value.departmentScope === null) message.departmentScope = value.departmentScope
+  if (typeof value.serviceError === 'string' || value.serviceError === null) message.serviceError = value.serviceError
+  if (typeof value.modelUsed === 'string' || value.modelUsed === null) message.modelUsed = value.modelUsed
   return message
 }
 
@@ -72,6 +81,8 @@ export function normalizeHistory(value: unknown): Convo[] {
       try { conversation.apiBase = normalizeBase(entry.apiBase) } catch { /* Discard unsafe historical URL metadata. */ }
     }
     if (typeof entry.company === 'string' || entry.company === null) conversation.company = entry.company
+    if (typeof entry.department === 'string' || entry.department === null) conversation.department = entry.department
+    if (entry.privateAccess === true) continue
     seen.add(entry.id)
     conversations.push(conversation)
     if (conversations.length >= HISTORY_LIMIT) break
@@ -84,7 +95,7 @@ export function loadHistory(): Convo[] {
 }
 
 export function saveHistory(list: Convo[]): boolean {
-  try { localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(normalizeHistory(list))); return true } catch { return false }
+  try { localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(normalizeHistory(list.filter(entry=>!entry.privateAccess)))); return true } catch { return false }
 }
 
 export const upsert = (list: Convo[], conversation: Convo): Convo[] =>

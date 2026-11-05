@@ -20,6 +20,7 @@ import sys
 import threading
 from typing import Iterable, Mapping
 from urllib.parse import urlparse
+from departments import normalize_departments, classify_public_source
 
 
 class DuplicateSourceError(ValueError):
@@ -41,6 +42,8 @@ class SourceRecord:
     published_at: str | None = None
     corpus_type: str = "admin_upload"
     retrieved_at: str | None = None
+    department_ids: tuple[str, ...] | None = None
+    visibility: str | None = None
 
 
 def _now() -> str:
@@ -70,6 +73,11 @@ def _source(source: SourceRecord | Mapping) -> SourceRecord:
     media_type = _text(source.media_type, 120, "media type")
     if source.corpus_type not in {"admin_upload", "public_company_reference", "legacy_import"}:
         raise ValueError("Unknown source corpus type")
+    visibility = source.visibility or ('public' if source.corpus_type == 'public_company_reference' else 'private')
+    if visibility not in {'public', 'private'}:
+        raise ValueError('Source visibility must be public or private')
+    department_ids = normalize_departments(source.department_ids if source.department_ids is not None else (
+        classify_public_source(document, source.title) if source.corpus_type == 'public_company_reference' else None))
     source_url = _text(source.source_url, 2000, "source URL")
     if source_url:
         parsed = urlparse(source_url)
@@ -82,6 +90,7 @@ def _source(source: SourceRecord | Mapping) -> SourceRecord:
         published_at=_text(source.published_at, 80, "publication date"),
         corpus_type=source.corpus_type,
         retrieved_at=_text(source.retrieved_at, 80, "retrieval date"),
+        department_ids=department_ids, visibility=visibility,
     )
 
 
@@ -127,7 +136,7 @@ class KnowledgeStore:
         self.lock = threading.RLock()
         with self._connection() as connection:
             schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if schema_version not in {0, 1}:
+            if schema_version not in {0, 1, 2}:
                 raise ValueError("This database schema requires a newer EKA version")
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript("""
@@ -179,8 +188,27 @@ class KnowledgeStore:
                 );
                 CREATE INDEX IF NOT EXISTS chunks_source ON chunks(source_id);
                 CREATE INDEX IF NOT EXISTS sources_company ON sources(company);
-                PRAGMA user_version=1;
             """)
+            # ALTER and all v1 metadata assignments commit together. Source bytes,
+            # chunks and real vectors are preserved; metadata does not re-embed text.
+            connection.execute('BEGIN IMMEDIATE')
+            try:
+                columns = {row['name'] for row in connection.execute('PRAGMA table_info(sources)')}
+                if 'department_ids' not in columns:
+                    connection.execute("ALTER TABLE sources ADD COLUMN department_ids TEXT NOT NULL DEFAULT '[\"general\"]'")
+                if 'visibility' not in columns:
+                    connection.execute("ALTER TABLE sources ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'")
+                if schema_version < 2:
+                    for row in connection.execute('SELECT id,document,title,corpus_type FROM sources').fetchall():
+                        public = row['corpus_type'] == 'public_company_reference'
+                        ids = classify_public_source(row['document'], row['title']) if public else ('general',)
+                        connection.execute('UPDATE sources SET department_ids=?,visibility=? WHERE id=?',
+                                           (json.dumps(sorted(ids)), 'public' if public else 'private', row['id']))
+                connection.execute('PRAGMA user_version=2')
+                connection.execute('COMMIT')
+            except BaseException:
+                connection.execute('ROLLBACK')
+                raise
 
     @contextmanager
     def _connection(self):
@@ -210,10 +238,10 @@ class KnowledgeStore:
         try:
             cursor = connection.execute(
                 """INSERT INTO sources(document,title,company,source_url,published_at,retrieved_at,
-                   corpus_type,media_type,sha256,content,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   corpus_type,media_type,sha256,content,created_at,department_ids,visibility) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (source.document, source.title, source.company, source.source_url, source.published_at,
                  source.retrieved_at, source.corpus_type, source.media_type,
-                 hashlib.sha256(source.content).hexdigest(), sqlite3.Binary(source.content), _now()),
+                  hashlib.sha256(source.content).hexdigest(), sqlite3.Binary(source.content), _now(), json.dumps(source.department_ids), source.visibility),
             )
         except sqlite3.IntegrityError as exc:
             raise DuplicateSourceError("This source name or byte-identical content already exists") from exc
@@ -339,7 +367,7 @@ class KnowledgeStore:
 
     def load_sources(self) -> list[SourceRecord]:
         with self._connection() as connection:
-            return [SourceRecord(document=row["document"], content=bytes(row["content"]), media_type=row["media_type"], title=row["title"], company=row["company"], source_url=row["source_url"], published_at=row["published_at"], retrieved_at=row["retrieved_at"], corpus_type=row["corpus_type"])
+            return [SourceRecord(document=row["document"], content=bytes(row["content"]), media_type=row["media_type"], title=row["title"], company=row["company"], source_url=row["source_url"], published_at=row["published_at"], retrieved_at=row["retrieved_at"], corpus_type=row["corpus_type"], department_ids=normalize_departments(json.loads(row['department_ids'])), visibility=row['visibility'])
                     for row in connection.execute("SELECT * FROM sources ORDER BY id")]
 
     def load_snapshot(self, model: str, dim: int):
@@ -350,7 +378,7 @@ class KnowledgeStore:
                 state = connection.execute("SELECT model,dimensions FROM index_state WHERE singleton=1").fetchone()
                 if state is None or state["model"] != model or state["dimensions"] != dim:
                     return None
-                rows = connection.execute("""SELECT c.*,s.document,s.title,s.company,s.source_url,s.published_at,s.retrieved_at,s.corpus_type,
+                rows = connection.execute("""SELECT c.*,s.document,s.title,s.company,s.source_url,s.published_at,s.retrieved_at,s.corpus_type,s.department_ids,s.visibility,
                     v.model,v.dimensions,v.embedding FROM chunks c JOIN sources s ON s.id=c.source_id
                     LEFT JOIN vectors v ON v.chunk_id=c.id ORDER BY c.id""").fetchall()
                 chunks, vectors = [], []
@@ -362,7 +390,7 @@ class KnowledgeStore:
                     except (TypeError, ValueError):
                         return None
                     vectors.append(vector)
-                    chunks.append({"text": row["text"], "source": row["document"], "page": row["page"], "section": row["section"], "version": row["version"], "department": row["department"], "title": row["title"], "company": row["company"], "source_url": row["source_url"], "published_at": row["published_at"], "retrieved_at": row["retrieved_at"], "corpus_type": row["corpus_type"]})
+                    chunks.append({"text": row["text"], "source": row["document"], "page": row["page"], "section": row["section"], "version": row["version"], "department": row["department"], "title": row["title"], "company": row["company"], "source_url": row["source_url"], "published_at": row["published_at"], "retrieved_at": row["retrieved_at"], "corpus_type": row["corpus_type"], 'department_ids': list(normalize_departments(json.loads(row['department_ids']))), 'visibility': row['visibility']})
                 return chunks, vectors
             finally:
                 connection.execute("ROLLBACK")
@@ -380,14 +408,40 @@ class KnowledgeStore:
         with self._connection() as connection:
             indexed = connection.execute("SELECT 1 FROM index_state WHERE singleton=1").fetchone() is not None
             rows = connection.execute("""SELECT s.document,s.title,s.company,s.source_url,s.published_at,s.retrieved_at,s.corpus_type,
-                s.media_type,s.sha256,s.created_at,length(s.content) AS bytes,COUNT(c.id) AS sections
+                s.media_type,s.sha256,s.created_at,s.department_ids,s.visibility,length(s.content) AS bytes,COUNT(c.id) AS sections
                 FROM sources s LEFT JOIN chunks c ON c.source_id=s.id GROUP BY s.id ORDER BY s.title COLLATE NOCASE""")
             result = []
             for row in rows:
                 item = dict(row)
+                item['department_ids'] = list(normalize_departments(json.loads(item['department_ids'])))
                 item["status"] = "indexed" if indexed and item["sections"] > 0 else "pending"
                 result.append(item)
             return result
+
+    def update_metadata(self, document, changes, actor=None):
+        allowed = {'title', 'company', 'department_ids', 'visibility'}
+        if not isinstance(changes, dict) or not changes or set(changes) - allowed:
+            raise ValueError('Supply editable source metadata')
+        values = {}
+        if 'title' in changes:
+            values['title'] = _text(changes['title'], 120, 'source title')
+            if values['title'] is None:
+                raise ValueError('Source title is required')
+        if 'company' in changes:
+            values['company'] = _text(changes['company'], 200, 'company')
+        if 'department_ids' in changes:
+            values['department_ids'] = json.dumps(normalize_departments(changes['department_ids']))
+        if 'visibility' in changes:
+            if changes['visibility'] not in {'public', 'private'}:
+                raise ValueError('Source visibility must be public or private')
+            values['visibility'] = changes['visibility']
+        with self._transaction() as connection:
+            if not connection.execute('SELECT 1 FROM sources WHERE document=?', (document,)).fetchone():
+                raise KeyError('Source not found')
+            assignments = ','.join(key + '=?' for key in values)
+            connection.execute('UPDATE sources SET ' + assignments + ' WHERE document=?', (*values.values(), document))
+            self._audit(connection, 'source.metadata_updated', actor, 'success', document)
+        return next(item for item in self.catalogue() if item['document'] == document)
 
     def audit_event(self, action: str, actor: str | None, outcome: str, document=None, details=None):
         with self._transaction() as connection:

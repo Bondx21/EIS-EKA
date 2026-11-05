@@ -37,6 +37,7 @@ def api(tmp_path, monkeypatch, password_hash):
     monkeypatch.setenv("EKA_LOAD_STARTER", "0")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
     monkeypatch.setenv("ADMIN_API_KEY", "test-legacy-key")
+    monkeypatch.setenv('READER_ACCOUNTS_JSON', '[]')
     (tmp_path / "documents").mkdir()
     import main
     main = importlib.reload(main)
@@ -131,7 +132,7 @@ def test_text_index_list_and_reload(api):
     stored = api.main.store.load_sources()[0]
     assert stored.document == result["document"]
     assert stored.content.startswith(b"Workers must wear")
-    catalogue = api.client.get("/api/documents").json()
+    catalogue = api.client.get("/api/documents", headers=api.auth).json()
     assert catalogue["documents"] == [result["document"]]
     assert catalogue["catalogue"][0]["corpus_type"] == "admin_upload"
     assert catalogue["catalogue"][0]["status"] == "indexed"
@@ -140,7 +141,9 @@ def test_text_index_list_and_reload(api):
     # The database is the only source of saved bytes/vectors on restart.
     api.main = importlib.reload(api.main)
     with TestClient(api.main.app) as restarted:
-        assert restarted.get("/api/health").json()["indexed_sections"] == 1
+        # Public health excludes private activity while reporting index readiness.
+        assert restarted.get("/api/health").json()["indexed_sections"] == 0
+        assert restarted.get("/api/health").json()["status"] == 'ok'
         assert api.main.chunks[0]["text"].startswith("Workers must wear")
         assert restarted.get("/api/admin/session", headers=api.auth).status_code == 401
 
@@ -302,7 +305,7 @@ def test_chat_remains_grounded_with_indexed_source(api):
     assert add_text(api).status_code == 200
     evidence = {"supported": True, "answer": "Workers must wear safety glasses. [S1]", "supports": [{"source_id": "S1", "quote": "Workers must wear safety glasses"}], "missing_information": ""}
     api.monkeypatch.setattr(api.main, "client", SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(text=json.dumps(evidence)))))
-    response = api.client.post("/api/chat", json={"question": "What must workers wear?", "top_k": 5})
+    response = api.client.post("/api/chat", headers=api.auth, json={"question": "What must workers wear?", "top_k": 5})
     assert response.status_code == 200
     assert response.json()["grounded"] is True
     assert response.json()["answer"].endswith("[S1]")
@@ -344,7 +347,7 @@ def test_catalogue_reports_pending_sources_without_gemini(api):
 
 def test_unknown_company_returns_honest_refusal(api):
     assert add_text(api).status_code == 200
-    response = api.client.post("/api/chat", json={"question": "What is the safety policy?", "company": "No such company"})
+    response = api.client.post("/api/chat", headers=api.auth, json={"question": "What is the safety policy?", "company": "No such company"})
     assert response.status_code == 200
     assert response.json()["grounded"] is False
     assert response.json()["refusal_reason"] == "unknown_company"
@@ -376,7 +379,7 @@ def test_supported_claim_with_invented_quote_is_refused(api):
     assert add_text(api).status_code == 200
     decision = {"supported": True, "answer": "Workers must wear steel boots. [S1]", "supports": [{"source_id": "S1", "quote": "Workers must wear steel boots"}], "missing_information": ""}
     api.monkeypatch.setattr(api.main, "client", SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(text=json.dumps(decision)))))
-    response = api.client.post("/api/chat", json={"question": "What must workers wear?"}).json()
+    response = api.client.post("/api/chat", headers=api.auth, json={"question": "What must workers wear?"}).json()
     assert response["grounded"] is False
     assert response["refusal_reason"] == "invalid_evidence"
     assert response["sources"]

@@ -14,6 +14,8 @@ export interface Source {
   source_url?: string | null
   published_at?: string | null
   corpus_type?: string | null
+  department_ids?: string[]
+  visibility?: 'public' | 'private'
 }
 
 export interface ChatResponse {
@@ -23,6 +25,9 @@ export interface ChatResponse {
   sources: Source[]
   suggested_questions?: string[]
   scope?: string | null
+  department_scope?: string | null
+  service_error?: string | null
+  model_used?: string | null
 }
 
 export interface Health {
@@ -109,6 +114,8 @@ export function parseSource(value: unknown): Source {
     if (key in source) parsed[key] = textOrNull(source[key])
   }
   if ('source_url' in source) parsed.source_url = publicSourceUrl(source.source_url)
+  if (Array.isArray(source.department_ids)) parsed.department_ids = source.department_ids.filter((id):id is string => typeof id === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(id))
+  if (source.visibility === 'public' || source.visibility === 'private') parsed.visibility = source.visibility
   return parsed
 }
 
@@ -127,6 +134,9 @@ export function parseChat(value: unknown): ChatResponse {
   }
   if (Array.isArray(value.suggested_questions)) parsed.suggested_questions = [...new Set(value.suggested_questions.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 3 && entry.length <= 2000).map(entry => entry.trim()))].slice(0, 4)
   if ('scope' in value) parsed.scope = textOrNull(value.scope)
+  if ('department_scope' in value) parsed.department_scope = textOrNull(value.department_scope)
+  if ('service_error' in value) parsed.service_error = textOrNull(value.service_error)
+  if ('model_used' in value) parsed.model_used = textOrNull(value.model_used)
   return parsed
 }
 
@@ -144,7 +154,8 @@ export function parseHealth(value: unknown): Health {
   }
 }
 
-export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal; token?: string }
+export interface QuestionContext { question: string }
 
 export interface DocumentList {
   available: boolean
@@ -155,14 +166,18 @@ export interface DocumentList {
   database?: { engine: string; sources: number; chunks: number }
 }
 
-export interface CatalogueDocument extends Pick<Source, 'title' | 'company' | 'source_url' | 'published_at' | 'corpus_type'> {
+export interface CatalogueDocument extends Pick<Source, 'title' | 'company' | 'source_url' | 'published_at' | 'corpus_type' | 'department_ids' | 'visibility'> {
   document: string
   sections?: number
   status?: string
 }
 
-async function request(path: '/api/health' | '/api/chat' | '/api/documents', init: RequestInit, base: string, options: RequestOptions = {}): Promise<unknown> {
+export async function publicRequest(path: string, init: RequestInit, base: string, options: RequestOptions = {}): Promise<unknown> {
   const safeBase = normalizeBase(base)
+  if (options.token) {
+    const url = new URL(safeBase)
+    if (url.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) throw new ApiError('url','Private knowledge requires HTTPS. HTTP is allowed only for local development.')
+  }
   const controller = new AbortController()
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -186,7 +201,8 @@ async function request(path: '/api/health' | '/api/chat' | '/api/documents', ini
         ...init,
         signal: controller.signal,
         credentials: 'omit',
-        headers: { Accept: 'application/json', ...(init.method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
+        cache: 'no-store',
+        headers: { Accept: 'application/json', ...(init.method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) },
       })
     } catch {
       if (controller.signal.aborted) {
@@ -213,14 +229,14 @@ async function request(path: '/api/health' | '/api/chat' | '/api/documents', ini
 }
 
 export async function fetchHealth(base = getBase(), options?: RequestOptions): Promise<Health> {
-  return parseHealth(await request('/api/health', { method: 'GET' }, base, options))
+  return parseHealth(await publicRequest('/api/health', { method: 'GET' }, base, options))
 }
 
 /** Optional capability probe. Only actual returned names may populate the full-library view. */
 export async function fetchDocumentList(base = getBase(), options?: RequestOptions): Promise<DocumentList> {
   let value: unknown
   try {
-    value = await request('/api/documents', { method: 'GET' }, base, options)
+    value = await publicRequest('/api/documents', { method: 'GET' }, base, options)
   } catch (error) {
     if (error instanceof ApiError && error.kind === 'http' && [404, 405, 501].includes(error.status ?? 0)) {
       return { available: false, documents: [], reason: 'GET /api/documents is not available on this backend.' }
@@ -246,7 +262,7 @@ export async function fetchDocumentList(base = getBase(), options?: RequestOptio
       result.catalogue = value.catalogue.map(entry => {
         if (!isRecord(entry) || typeof entry.document !== 'string' || !entry.document.trim()) throw new ApiError('invalid', 'The API returned an invalid source catalogue entry.')
         const parsed = parseSource(entry)
-        return { document: parsed.document, title: parsed.title, company: parsed.company, source_url: parsed.source_url, published_at: parsed.published_at, corpus_type: parsed.corpus_type, ...(count(entry.sections) ? {sections: entry.sections} : {}), ...(typeof entry.status === 'string' ? {status: entry.status} : {}) }
+        return { ...parsed, ...(count(entry.sections) ? {sections: entry.sections} : {}), ...(typeof entry.status === 'string' ? {status: entry.status} : {}) }
       })
     }
     if (Array.isArray(value.companies)) result.companies = [...new Set(value.companies.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim())).map(entry => entry.trim()))]
@@ -255,10 +271,11 @@ export async function fetchDocumentList(base = getBase(), options?: RequestOptio
   return result
 }
 
-export async function askQuestion(question: string, department: string | null = null, top_k = 5, base = getBase(), options?: RequestOptions, company?: string | null): Promise<ChatResponse> {
+export async function askQuestion(question: string, department: string | null = null, top_k = 5, base = getBase(), options?: RequestOptions, company?: string | null, history: QuestionContext[] = []): Promise<ChatResponse> {
   const clean = question.trim()
   if (clean.length < 3 || clean.length > 2000 || !Number.isInteger(top_k) || top_k < 1 || top_k > 10) {
     throw new ApiError('invalid', 'Questions must be 3–2000 characters; retrieved passages must be between 1 and 10.')
   }
-  return parseChat(await request('/api/chat', { method: 'POST', body: JSON.stringify({ question: clean, top_k, department, ...(company ? {company} : {}) }) }, base, options))
+  const context = history.filter(entry => typeof entry.question === 'string' && entry.question.trim()).slice(-6).map(entry => ({question:entry.question.trim().slice(0,1000)}))
+  return parseChat(await publicRequest('/api/chat', { method: 'POST', body: JSON.stringify({ question: clean, top_k, department, ...(company ? {company} : {}), ...(context.length ? {history:context} : {}) }) }, base, options))
 }

@@ -46,13 +46,9 @@ export function Icon({ name, size = 20, className }: { name: string; size?: numb
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={paths[name] ?? paths.file} /></svg>
 }
 
-/** EKA's original linked-rail mark: an E joins the angular knowledge/assembly motif. */
+/** The supplied EKA ribbon emblem, shared by navigation, chat, and the welcome screen. */
 export function Logo({ size = 38, className }: { size?: number; className?: string }) {
-  return <svg className={className} width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true" focusable="false">
-    <path d="M10 1h20a9 9 0 0 1 9 9v20a9 9 0 0 1-9 9H10a9 9 0 0 1-9-9V10a9 9 0 0 1 9-9Z" fill="var(--logo-bg, #d1d1d6)" />
-    <path d="M9 12h10M9 20h8M9 28h10M9 12v16" stroke="var(--logo-line, #242426)" strokeWidth="2.6" strokeLinecap="square" />
-    <path d="M23 12v16M31 12l-8 8 8 8M23 20h8" stroke="var(--logo-line, #242426)" strokeWidth="2.6" strokeLinecap="square" strokeLinejoin="miter" />
-    <path d="M19 12h4M17 20h6M19 28h4" stroke="var(--logo-details, #52525b)" strokeWidth="1.2" />
-    <circle cx="31" cy="20" r="2.2" fill="var(--logo-line, #242426)" />
+  return <svg className={className} width={size} height={size} viewBox="0 0 512 512" fill="none" aria-hidden="true" focusable="false">
+    <image href="/eka-logo-mark.png" width="512" height="512" />
   </svg>
 }

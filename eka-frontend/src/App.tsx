@@ -3,10 +3,13 @@ import { ApiError, DEFAULT_API, fetchHealth, getBase, normalizeBase, setBase } f
 import { loadHistory, remove, saveHistory, uid, upsert, type Convo } from './history'
 import { useTheme } from './hooks/useTheme'
 import { useAdminSession } from './hooks/useAdminSession'
+import { useReaderSession } from './hooks/useReaderSession'
+import { useDepartments } from './hooks/useDepartments'
 import { Icon } from './components/Icon'
 import { Sidebar, navigation } from './components/Sidebar'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { AskView } from './views/AskView'
+import { KaizenView } from './views/KaizenView'
 import { LibraryView } from './views/LibraryView'
 import { DepartmentView } from './views/DepartmentView'
 import { HistoryView } from './views/HistoryView'
@@ -34,6 +37,16 @@ export default function App() {
   const [busy,setBusy] = useState(false)
   const [apiBase,setApiBase] = useState(getBase)
   const admin = useAdminSession(apiBase)
+  const reader=useReaderSession(apiBase)
+  const token=admin.session?.access_token||reader.session?.access_token
+  const accessSession=useRef({token,id:uid()})
+  if(accessSession.current.token!==token)accessSession.current={token,id:uid()}
+  const accessSessionId=accessSession.current.id
+  const visibleHistory=history.filter(entry=>!entry.privateAccess||(Boolean(token)&&entry.privateSessionId===accessSessionId))
+  const visibleConvo=convo.privateAccess&&(!token||convo.privateSessionId!==accessSessionId)?{...convo,title:'New conversation',messages:[],company:null,department:null}:convo
+  const unauthorized=(usedToken:string)=>{admin.unauthorized(usedToken);reader.unauthorized(usedToken)}
+  const departments=useDepartments(apiBase,token,unauthorized)
+  const previousPrincipal=useRef(token)
   const [health,setHealth] = useState<HealthState>({state:'idle'})
   const healthRequest = useRef<AbortController|null>(null)
   const healthGeneration = useRef(0)
@@ -59,7 +72,8 @@ export default function App() {
     try {
       const data = await fetchHealth(base,{signal:controller.signal})
       if(id!==healthGeneration.current)return
-      setHealth({state:data.status==='ok'?'ok':'error',data,at:Date.now(),base,error:data.status==='ok'?undefined:`The API reports status “${data.status}”. It is not reporting healthy.`})
+      const reachable=['ok','index_pending'].includes(data.status)
+      setHealth({state:reachable?'ok':'error',data,at:Date.now(),base,error:reachable?undefined:`The API reports status “${data.status}”.`})
     } catch(error) {
       if(id!==healthGeneration.current || controller.signal.aborted)return
       setHealth({state:'error',at:Date.now(),base,error:error instanceof ApiError?error.message:'The connection could not be checked. Please retry.'})
@@ -80,18 +94,36 @@ export default function App() {
     return()=>media.removeEventListener('change',close)
   },[])
 
-  const go = (next:View)=>{
+  const go = useCallback((next:View)=>{
     window.history.replaceState(null,'',`#${next}`)
     setView(next);setDrawerOpen(false)
     if(next!==view)requestAnimationFrame(()=>heading.current?.focus())
+  },[view])
+  const newChat = useCallback(()=>{
+    if(busyRef.current){toast('Wait for the current answer before starting a new chat.');return}
+    setConvo(blank());go('ask')
+    requestAnimationFrame(()=>document.getElementById('question-composer')?.focus())
+  },[go,toast])
+  const openConversation = (conversation:Convo)=>{
+    if(busyRef.current){toast('Wait for the current answer before opening another conversation.');return}
+    setConvo(conversation);go('ask')
   }
+  useEffect(()=>{
+    const shortcut=(event:KeyboardEvent)=>{
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();newChat()}
+    }
+    window.addEventListener('keydown',shortcut)
+    return()=>window.removeEventListener('keydown',shortcut)
+  },[newChat])
   const persist = useCallback((next:Convo)=>{
-    setConvo(next)
-    const list=upsert(historyRef.current,next)
+    const safeNext=next.privateAccess?{...next,privateSessionId:accessSession.current.id}:next
+    setConvo(safeNext)
+    const list=upsert(historyRef.current,safeNext)
     historyRef.current=list;setHistory(list)
     if(!saveHistory(list))toast('History could not be saved. Browser storage may be full or unavailable; this session remains in memory.')
   },[toast])
   const onBusyChange = useCallback((value:boolean)=>{busyRef.current=value;setBusy(value)},[])
+  useEffect(()=>{if(previousPrincipal.current===token)return;previousPrincipal.current=token;const publicHistory=historyRef.current.filter(entry=>!entry.privateAccess);historyRef.current=publicHistory;setHistory(publicHistory);setConvo(blank());busyRef.current=false;setBusy(false)},[token])
   const saveList=(list:Convo[]):boolean=>{
     historyRef.current=list;setHistory(list)
     const saved=saveHistory(list)
@@ -118,29 +150,33 @@ export default function App() {
   }
   const connected=health.state==='ok'&&health.base===apiBase
   const checking=health.state==='checking'&&health.base===apiBase
-  const statusLabel=connected?'API connected':checking?health.waking?'Server waking up…':'Checking API…':health.state==='idle'?'API not checked':health.base!==apiBase?'Saved API not checked':'API unavailable'
-  return <div className={`app-shell ${collapsed?'sidebar-collapsed':''}`}>
+  const indexPending=connected&&health.data?.status==='index_pending'
+  const statusLabel=connected?indexPending?'API reachable · index pending':'API connected':checking?health.waking?'Server waking up…':'Checking API…':health.state==='idle'?'API not checked':health.base!==apiBase?'Saved API not checked':'API unavailable'
+  const sidebarProps={view,onNavigate:go,adminName:admin.session?.username,onNewChat:newChat,history:visibleHistory,activeConversation:visibleConvo.id,onOpenConversation:openConversation,busy}
+  return <div className={`app-shell ${collapsed?'sidebar-collapsed':''} ${view==='ask'?'view-chat':'view-workspace'}`}>
     <a className="skip-link" href="#main-content" onClick={e=>{e.preventDefault();const main=document.getElementById('main-content');main?.focus();main?.scrollIntoView({block:'start'})}}>Skip to content</a>
-    <aside className="desktop-sidebar"><Sidebar view={view} collapsed={collapsed} onNavigate={go} onCollapse={()=>setCollapsed(v=>!v)} adminName={admin.session?.username}/></aside>
-    <dialog ref={drawer} className="mobile-drawer" aria-label="Navigation" onCancel={e=>{e.preventDefault();setDrawerOpen(false)}} onClick={e=>{if(e.target===e.currentTarget){const r=e.currentTarget.getBoundingClientRect();if(e.clientX>r.right)setDrawerOpen(false)}}}><Sidebar mobile view={view} collapsed={false} onNavigate={go} onCollapse={()=>setDrawerOpen(false)} adminName={admin.session?.username}/></dialog>
+    <aside className="desktop-sidebar"><Sidebar {...sidebarProps} collapsed={collapsed} onCollapse={()=>setCollapsed(v=>!v)}/></aside>
+    <dialog ref={drawer} className="mobile-drawer" aria-label="Navigation" onCancel={e=>{e.preventDefault();setDrawerOpen(false)}} onClick={e=>{if(e.target===e.currentTarget){const r=e.currentTarget.getBoundingClientRect();if(e.clientX>r.right||e.clientY>r.bottom)setDrawerOpen(false)}}}><Sidebar {...sidebarProps} mobile collapsed={false} onCollapse={()=>setDrawerOpen(false)}/></dialog>
     <div className="workspace-main">
       <header className="app-header">
         <button ref={menuButton} className="icon-button mobile-menu" aria-label="Open navigation" aria-expanded={drawerOpen} onClick={()=>setDrawerOpen(true)}><Icon name="menu"/></button>
-        <div className="breadcrumb"><span>Workspace</span><Icon name="chevron-right" size={14}/><strong>{current.label}</strong></div>
-        <div className="header-actions"><button className={`connection-pill ${connected?'connected':''}`} aria-label={`${statusLabel}; open connection settings`} onClick={()=>go('settings')} title={health.at?`Last checked ${new Date(health.at).toLocaleString()}`:'Open connection settings'}><span className={`status-dot ${checking?'checking':''}`}/><span>{statusLabel}</span></button>
+        {view==='ask'?<div className="chat-header-title"><h1 ref={heading} tabIndex={-1} title={visibleConvo.messages.length?visibleConvo.title:'EKA — Enterprise Knowledge Assistant'}>{visibleConvo.messages.length?visibleConvo.title:'EKA'}</h1>{!visibleConvo.messages.length&&<span className="chat-header-subtitle">Your knowledge, connected.</span>}</div>:<div className="breadcrumb"><span>Workspace</span><Icon name="chevron-right" size={14}/><strong>{current.label}</strong></div>}
+        <div className="header-actions"><button className={`connection-pill ${connected?'connected':''}`} aria-label={`${statusLabel}; open connection settings`} onClick={()=>go('settings')} title={`${statusLabel}${health.at?` · Checked ${new Date(health.at).toLocaleString()}`:''}`}><span className={`status-dot ${checking?'checking':''}`}/><span>{connected?indexPending?'Index pending':'Connected':checking?health.waking?'Waking up…':'Connecting…':'Connection'}</span></button>
           <div className="theme-switcher" role="group" aria-label="Appearance">{([{id:'dark',icon:'moon',label:'Dark theme'},{id:'light',icon:'sun',label:'Light theme'},{id:'system',icon:'monitor',label:'Follow system theme'}] as const).map(t=><button key={t.id} className="theme-button" aria-label={t.label} aria-pressed={mode===t.id} title={t.label} onClick={()=>setMode(t.id)}><Icon name={t.icon} size={16}/></button>)}</div>
+          <button className="icon-button header-new-chat" aria-label="Start a new chat" title="New chat" disabled={busy} onClick={newChat}><Icon name="plus" size={19}/></button>
         </div>
       </header>
-      <main id="main-content" className="main-content" tabIndex={-1}>
-        <div className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p>{current.description}</p></div>{view==='ask'&&<button className="button button-secondary new-conversation" aria-label="New conversation" disabled={busy} onClick={()=>setConvo(blank())}><Icon name="plus" size={16}/>New conversation</button>}</div>
-        <div hidden={view!=='ask'}><AskView convo={convo} apiBase={apiBase} onUpdate={persist} onBusyChange={onBusyChange} toast={toast} openLibrary={()=>go('library')} active={view==='ask'} catalogueRevision={health.at}/></div>
-        {view==='library'&&<LibraryView health={health} history={history} apiBase={apiBase} refresh={()=>void check(apiBase)} admin={admin} openAccess={()=>go('access')}/>}
-        {view==='department'&&<DepartmentView/>}
-        {view==='history'&&<HistoryView history={history} onReopen={c=>{if(busyRef.current){toast('Wait for the current answer before opening another conversation.');return}setConvo(c);go('ask')}} onDelete={onDelete} onClear={onClear}/>}
-        {view==='access'&&<AccessView admin={admin} openLibrary={()=>go('library')}/>}
-        {view==='analytics'&&<AnalyticsView health={health} history={history} refresh={()=>void check(apiBase)}/>}
+      <main id="main-content" className={`main-content ${view==='ask'?'chat-main-content':''}`} tabIndex={-1}>
+        {view!=='ask'&&<div className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p>{current.description}</p></div></div>}
+        <div className="chat-view-wrap" hidden={view!=='ask'}><AskView key={accessSessionId} convo={visibleConvo} apiBase={apiBase} onUpdate={persist} onBusyChange={onBusyChange} toast={toast} openLibrary={()=>go('library')} active={view==='ask'} catalogueRevision={health.at} token={token} departments={departments} onUnauthorized={unauthorized}/></div>
+        {view==='kaizen'&&<KaizenView key={accessSessionId} apiBase={apiBase} token={token} departments={departments} onUnauthorized={unauthorized}/>}
+        {view==='library'&&<LibraryView key={accessSessionId} health={health.base===apiBase?health:{state:'idle'}} history={visibleHistory} apiBase={apiBase} refresh={()=>void check(apiBase)} admin={admin} openAccess={()=>go('access')} token={token} departments={departments} onUnauthorized={unauthorized}/>}
+        {view==='department'&&<DepartmentView key={accessSessionId} departments={departments} apiBase={apiBase} token={token} openAccess={()=>go('access')} onSelect={id=>{if(busyRef.current){toast('Wait for the current answer before changing departments.');return}setConvo({...blank(),department:id});go('ask')}}/>}
+        {view==='history'&&<HistoryView history={visibleHistory} onReopen={openConversation} onDelete={onDelete} onClear={onClear}/>}
+        {view==='access'&&<AccessView admin={admin} reader={reader} departments={departments} openLibrary={()=>go('library')}/>}
+        {view==='analytics'&&<AnalyticsView health={health} history={visibleHistory} refresh={()=>void check(apiBase)}/>}
         {view==='settings'&&<SettingsView apiBase={apiBase} health={health} onSave={saveApi} onReset={()=>saveApi(DEFAULT_API)} onTest={base=>void check(base)} toast={toast}/>}
-        <footer className="page-footer"><span><Icon name="shield" size={13}/>Answers are limited to indexed company documents.</span><span>Check critical safety guidance against the official procedure.</span></footer>
+        {view!=='ask'&&<footer className="page-footer"><span><Icon name="shield" size={13}/>{view==='kaizen'?'Company evidence and cited public research.':'Answers are limited to accessible indexed company documents.'}</span><span>Check critical safety guidance against the official procedure.</span></footer>}
       </main>
     </div>
     <div className={`toast ${toastMessage?'toast-visible':''}`} role="status" aria-live="polite">{toastMessage&&<><Icon name="info" size={18}/>{toastMessage}</>}</div>

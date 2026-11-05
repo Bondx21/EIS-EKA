@@ -4,7 +4,7 @@
   "compatibility_date": "2026-11-04",
   "workers_dev": true,
   "vars": {
-    "BACKEND_URL": "https://replace-with-your-backend.onrender.com",
+    "BACKEND_URL": "https://eka-backend-kb0q.onrender.com",
     "ALLOWED_ORIGINS": "https://eis-knowledge-dashboard.akhandbharat080.workers.dev"
   }
 }

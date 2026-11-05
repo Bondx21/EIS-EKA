@@ -1,6 +1,8 @@
 # EKA — Enterprise Knowledge Assistant
 
-React + TypeScript + Vite dashboard for the EIS Gemini RAG API, with the approved grey dark theme, light/system appearance, real API answers, citations, local history and seven views.
+React + TypeScript + Vite dashboard for the EIS Gemini RAG API, retaining the deployed animated grey layout, light/system appearance, real API answers, citations and eight views.
+
+The department and Kaizen upgrade adds server-authorized private employee access, company/department source classification, contextual questions and evidence-based improvement comparisons. Read [DEPARTMENTS_AND_KAIZEN.md](docs/DEPARTMENTS_AND_KAIZEN.md) for access, privacy, API and comparative-data behavior.
 
 This release adds **a custom EKA identity, real Toyota public references, SQLite storage and improved retrieval/answer presentation** alongside admin-only PDF/text entry. Deploy the accompanying `../eka-backend/` and configure its admin account and Gemini key. The supplied original backend files remain preserved; this updated copy uses scoped hybrid retrieval and structured evidence-first generation.
 
@@ -45,12 +47,13 @@ The configured Worker name is `eis-knowledge-dashboard`. Verify Wrangler's actua
 
 - Ask AI: real chat, actual grounding/refusal, valid citation navigation, retry/copy/feedback.
 - Source Library: actual health counts/catalogue; admin PDF upload or text entry; browser-observed source trail.
-- Department Knowledge: explains current `general` scope; department filtering is still unavailable.
+- Department Knowledge: real department registry, accessible source counts and a shortcut to department-scoped questions.
+- Kaizen: documented local baseline, externally researched comparators/case studies, proposed improvements and cited comparisons; numeric gaps remain unavailable.
 - Answer History: search/reopen/delete/confirmed clear of browser-local conversations.
-- Access Control: one backend-configured admin account with sign-in, session check and logout.
+- Access Control: server-configured employee department permissions and administrator source management, with sign-in, session check and logout.
 - Admin Analytics: live health and browser-local measurements; organization metrics remain unavailable.
 - Settings: public API configuration and real connection tests.
 
-`eka-history-v1`, `eka-api-url` and `eka-theme` are browser-local. Admin sessions/passwords are not stored in localStorage or sessionStorage. Sources and derived vectors are stored transactionally in the backend SQLite database; use a persistent database path for lasting uploads. Toyota reference sources are labelled public material with dates and original URLs; internal operating procedures need your own approved documents.
+`eka-history-v1`, `eka-api-url` and `eka-theme` are browser-local. Public chats persist there. Signed-in conversations and evidence stay only in memory and clear when access changes; passwords and administrator/employee tokens are not stored in localStorage or sessionStorage. Sources and derived vectors are stored transactionally in the backend SQLite database; use a persistent database path for lasting uploads. Toyota reference sources are labelled public material with dates and original URLs; internal operating procedures need your own approved documents and explicit company/department/audience classification.
 
 Chat requests allow 120 seconds; source ingestion allows five minutes and shows an unknown-result warning after a lost response/timeout. Check the catalogue before retrying. No remote source URL fetching or OCR is included. See [API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md), and [MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md).

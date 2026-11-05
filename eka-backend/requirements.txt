@@ -3,5 +3,5 @@ uvicorn[standard]
 pypdf
 numpy
 python-dotenv
-google-genai
+google-genai>=2.34,<3
 python-multipart

@@ -2,20 +2,20 @@
 
 :root, [data-theme='dark'] {
   color-scheme: dark;
-  --bg: #141416;
-  --sidebar: #1b1b1e;
-  --surface: #202023;
-  --surface-raised: #28282c;
-  --surface-hover: #34343a;
-  --border: #3c3c42;
-  --border-soft: #2b2b30;
-  --text: #f4f4f5;
-  --muted: #b0b0b8;
-  --subtle: #909099;
-  --accent: #d1d1d6;
-  --accent-solid: #5f6168;
-  --accent-hover: #72747d;
-  --accent-soft: #2b2c31;
+  --bg: #181818;
+  --sidebar: #111111;
+  --surface: #222222;
+  --surface-raised: #2a2a2a;
+  --surface-hover: #313131;
+  --border: #414141;
+  --border-soft: #2e2e2e;
+  --text: #efefef;
+  --muted: #a6a6a6;
+  --subtle: #858585;
+  --accent: #e5e5e5;
+  --accent-solid: #4d4d4d;
+  --accent-hover: #616161;
+  --accent-soft: #303030;
   --logo-bg: #d1d1d6;
   --logo-line: #242426;
   --logo-details: #52525b;
@@ -29,6 +29,8 @@
   --danger-soft: #3e2534;
   --shadow: 0 18px 55px #00000038;
   --radius: 18px;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-spring: cubic-bezier(.2, .8, .2, 1);
   --sidebar-width: 244px;
   font-family: 'Segoe UI', Inter, ui-sans-serif, system-ui, sans-serif;
   font-synthesis: none;
@@ -38,32 +40,32 @@
 
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #f7f6f2;
-  --sidebar: #eeede8;
+  --bg: #faf9f6;
+  --sidebar: #f0efed;
   --surface: #ffffff;
-  --surface-raised: #f1f0eb;
-  --surface-hover: #e8e6ef;
-  --border: #dcdbe3;
-  --border-soft: #e9e7e0;
-  --text: #292b3e;
-  --muted: #717488;
-  --subtle: #9193a2;
-  --accent: #6f5cce;
-  --accent-solid: #7460da;
-  --accent-hover: #6350c7;
-  --accent-soft: #e9e4fa;
-  --logo-bg: #6366f1;
-  --logo-line: #ffffff;
-  --logo-details: #c7d2fe;
-  --logo-mark: #a5b4fc;
-  --logo-mark-line: #312e81;
+  --surface-raised: #f3f2ef;
+  --surface-hover: #e9e8e5;
+  --border: #dbdad7;
+  --border-soft: #eae9e6;
+  --text: #292929;
+  --muted: #666666;
+  --subtle: #787878;
+  --accent: #333333;
+  --accent-solid: #313131;
+  --accent-hover: #474747;
+  --accent-soft: #e9e8e5;
+  --logo-bg: #333333;
+  --logo-line: #f6f6f6;
+  --logo-details: #999999;
+  --logo-mark: #777777;
+  --logo-mark-line: #ffffff;
   --success: #237d61;
   --success-soft: #e1f2e9;
   --warning: #8e641f;
   --warning-soft: #f8ecd7;
   --danger: #b5455b;
   --danger-soft: #fae6eb;
-  --shadow: 0 18px 55px #312b4410;
+  --shadow: 0 18px 55px #0000000b;
 }
 
 * { box-sizing: border-box; }

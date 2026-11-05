@@ -1,5 +1,7 @@
 # API compatibility
 
+The department/Kaizen upgrade extends this baseline with employee sessions, private/public source metadata, department filtering and bounded previous-question context. See [DEPARTMENTS_AND_KAIZEN.md](DEPARTMENTS_AND_KAIZEN.md) for the current route additions and privacy policy. Public history still uses the original storage key; signed-in chats are now memory-only.
+
 The original required health/chat response fields, API default and browser keys are preserved. The updated FastAPI backend adds admin authentication, SQLite storage, attributed public sources and catalogue reads. Retrieval now combines BM25/title terms with Gemini embeddings. Generation uses a structured evidence decision and validates citations plus exact quotations before returning a grounded answer.
 
 | Request | Use |
@@ -16,7 +18,7 @@ The original required health/chat response fields, API default and browser keys 
 
 Ingestion confirms `{status:'indexed',document,indexed_sections,documents,added_sections}`. Success requires a valid confirmed response. PDFs are bounded to 300 pages/250,000 extracted characters; blank/scanned/encrypted/unreadable inputs fail. Exact duplicates return 409. Source writes require server authentication, including requests sent outside the UI.
 
-Chat uses 3–2000 character questions and `top_k:5`. The department parameter remains accepted but ignored and chunks remain `general`. Company scope filters sources before generation; unknown companies receive an honest refusal. Additive source fields include title, company, source_url, published_at and corpus_type. Sources preserve positions even when malformed so citations cannot shift. Canonical in-range `[Sn]` links map to source position `n-1`. Grounding is the backend's reported evidence decision; it is not an independent frontend proof.
+Chat uses 3–2000 character questions and `top_k:5`. Department and company scope filter authorized sources before generation; unknown or unsupported scopes receive an honest refusal. Optional history contains at most six previous questions, each bounded to 1,000 characters. Additive source fields include title, company, source_url, published_at, corpus_type, department_ids and visibility. Sources preserve positions even when malformed so citations cannot shift. Canonical in-range `[Sn]` links map to source position `n-1`. Grounding is the backend's reported evidence decision; it is not an independent frontend proof.
 
 API configuration accepts public HTTP(S) URLs without credentials, queries or fragments. Admin requests additionally require HTTPS except localhost development. Public requests omit cookies. Admin requests also omit cookies, add `Authorization: Bearer ...` after login, and use `cache:no-store`. PDF FormData sets its own multipart boundary. No browser request handles the existing `ADMIN_API_KEY` or calls `/api/admin/reindex`.
 
@@ -26,4 +28,4 @@ Public requests have a 120-second fetch/body timeout. Admin ingestion allows 300
 
 The proxy must allow the new routes and Authorization preflights and preserve multipart bytes. The original live proxy source was unavailable; a tested replacement and deployment guide accompany this release. The earlier live backend lacks these capabilities until updated. See `../../REFINED_SETUP.md`. `/api/documents` now returns names plus catalogue, available companies and actual SQLite counts; pending sources are labelled and not included as indexed names.
 
-Health counts are real non-negative integers, invalid schemas are errors, and stale/tested API readings remain labelled. Browser-local history retains actual chat fields and API provenance. Employee authentication, per-document permissions, department filters and organization analytics remain outside this admin-write feature.
+Health counts are real non-negative integers, invalid schemas are errors, and stale/tested API readings remain labelled. A reachable `index_pending` service is distinct from offline. Public browser history retains actual chat fields and API provenance; authenticated chats and excerpts stay in memory only. Employee authentication and private department filtering are included in the upgrade; organization-wide analytics remains unavailable.

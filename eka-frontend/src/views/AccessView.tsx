@@ -1,13 +1,21 @@
 import { useState } from 'react'
 import type { AdminAccess } from '../hooks/useAdminSession'
+import type { ReaderAccess } from '../hooks/useReaderSession'
+import type { DepartmentState } from '../hooks/useDepartments'
 import { Badge } from '../components/Ui'
 import { Icon } from '../components/Icon'
 
-export function AccessView({ admin, openLibrary }: { admin: AdminAccess; openLibrary: () => void }) {
+export function AccessView({ admin,reader,departments, openLibrary }: { admin: AdminAccess;reader:ReaderAccess;departments:DepartmentState; openLibrary: () => void }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [employee,setEmployee]=useState(''),[employeePassword,setEmployeePassword]=useState('')
+  const readerDisabled=departments.data?.access.reader_login_enabled===false
   return <div className="view-stack">
-    <div className="section-heading"><div><p className="eyebrow">Identity & permissions</p><h2>Manage who adds knowledge</h2><p className="muted">Anyone can ask questions. Only a signed-in administrator can add sources.</p></div><Badge tone={admin.session ? 'success' : 'neutral'}>{admin.session ? 'Admin signed in' : 'Source entry locked'}</Badge></div>
+    <div className="section-heading"><div><p className="eyebrow">Identity & permissions</p><h2>Your access to company knowledge</h2><p className="muted">Public references are open to everyone. Private sources require an employee or administrator session.</p></div><Badge tone={admin.session||reader.session ? 'success' : 'neutral'}>{admin.session ? 'Admin signed in' : reader.session?'Employee signed in':'Public access'}</Badge></div>
+    <section className="panel employee-login-panel"><div className="section-heading"><div><p className="eyebrow">Private departmental knowledge</p><h3>Employee access</h3></div><Icon name="department" size={24}/></div>
+      {reader.session?<><p>Signed in as <strong>{reader.session.username}</strong>.</p><p className="muted">Departments: {reader.session.department_ids.map(id=>departments.data?.departments.find(department=>department.id===id)?.name||id).join(', ')||'None assigned'}. Session expires {new Date(reader.session.expires_at).toLocaleString()}.</p><div className="button-row"><button className="button button-secondary" disabled={reader.busy} onClick={()=>void reader.signOut()}>Sign out of employee access</button><button className="text-button" disabled={reader.busy} onClick={()=>void reader.verify()}>Verify access</button></div></>:<><p className="muted">Use your server-configured employee account. Your account controls which private departments you can read.</p>{readerDisabled?<p className="note">Employee sign-in is not configured on this service yet. An administrator can still access and manage private sources.</p>:<form className="employee-login-form" onSubmit={event=>{event.preventDefault();const submitted=employeePassword;setEmployeePassword('');void reader.signIn(employee,submitted)}}><label className="field" htmlFor="employee-id"><span>Employee ID</span><input id="employee-id" required maxLength={80} autoComplete="username" value={employee} disabled={reader.busy} onChange={event=>setEmployee(event.target.value)}/></label><label className="field" htmlFor="employee-password"><span>Password</span><input id="employee-password" type="password" required maxLength={256} autoComplete="current-password" value={employeePassword} disabled={reader.busy} onChange={event=>setEmployeePassword(event.target.value)}/></label><button className="button" disabled={reader.busy||!employee.trim()||!employeePassword}>{reader.busy?'Signing in…':'Sign in for private knowledge'}</button></form>}</>}
+      {reader.notice&&<p className="admin-notice" role="status">{reader.notice}</p>}<p className="field-help muted">Passwords and access tokens stay out of browser storage. Signed-in conversations are kept only for this page session and are cleared when access changes.</p>
+    </section>
     <div className="admin-access-grid">
       <section className="panel admin-login-panel">
         <div className="admin-symbol"><Icon name="shield" size={28}/></div>
@@ -25,7 +33,7 @@ export function AccessView({ admin, openLibrary }: { admin: AdminAccess; openLib
         </>}
         {admin.notice && <p className="admin-notice" role="status">{admin.notice}</p>}
       </section>
-      <aside className="panel admin-permissions"><p className="eyebrow">Source permissions</p><h3>A simple, controlled library</h3><ol className="requirement-list"><li><span className="requirement-number">01</span><div><strong>Visitors can ask and browse</strong><p>Chat and the source catalogue stay available without an admin account.</p></div></li><li><span className="requirement-number">02</span><div><strong>Admins can add sources</strong><p>Upload a PDF or paste official text. The server checks your admin session before accepting data.</p></div></li><li><span className="requirement-number">03</span><div><strong>Sign out when finished</strong><p>Admin sign-in lasts for this page session and expires automatically. Reloading the page locks source entry again.</p></div></li></ol></aside>
+      <aside className="panel admin-permissions"><p className="eyebrow">Source permissions</p><h3>A controlled library</h3><ol className="requirement-list"><li><span className="requirement-number">01</span><div><strong>Visitors can ask about public sources</strong><p>Private documents are excluded from public chat and catalogue results.</p></div></li><li><span className="requirement-number">02</span><div><strong>Employees read assigned departments</strong><p>The service enforces department membership on catalogue, chat and improvement requests.</p></div></li><li><span className="requirement-number">03</span><div><strong>Administrators manage sources</strong><p>Upload, classify and explicitly publish approved documents. Sign out when finished.</p></div></li></ol></aside>
     </div>
     <div className="note"><Icon name="server"/><div><strong>First-time setup</strong><p>If sign-in reports unavailable, deploy the updated backend, configure its admin ID and password hash, and enable the admin routes on your API proxy. Create your credentials on the server using the included setup script.</p></div></div>
   </div>

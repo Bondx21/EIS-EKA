@@ -5,6 +5,8 @@ normalized embedding vectors and operational admin audit events in one SQLite
 database. It uses WAL mode, foreign keys, parameterized SQL and full synchronous
 transactions. No external database service or SQLite vector extension is required.
 
+Schema version 2 adds source-level `department_ids` JSON and `visibility` (`public` or `private`). Opening a v1 database migrates these fields and assignments in a transaction without deleting source bytes, chunks, vectors or audit events. Existing public company references are classified to registry departments; existing uploads/legacy imports become private General sources until the administrator assigns their departments. Metadata updates retain the embedding revision and change authorization/lexical title context immediately. Employee credentials are server configuration, not source-database rows.
+
 Set `EIS_DATABASE_PATH` to a location on the host's persistent disk, for example
 `/var/data/eka/knowledge.sqlite3`. A database file on Render's ephemeral filesystem
 can disappear after redeployment; adding SQLite alone does not make that storage

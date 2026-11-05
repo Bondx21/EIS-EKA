@@ -6,25 +6,30 @@ import hashlib
 import hmac
 import io
 import threading
+import time
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Request, Depends
+from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Form, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from pypdf import PdfReader
 from google import genai
 from google.genai import types
-from admin_security import AdminAuth, SourceBodyGuard, AdminNoStore
+from admin_security import AdminAuth, ReaderAuth, SourceBodyGuard, AdminNoStore
 from knowledge_store import KnowledgeStore, SourceRecord, DuplicateSourceError
-from retrieval import normalise, split_passages, hybrid_rank, source_questions
+from retrieval import normalise, split_passages, hybrid_rank, source_questions, question_context
 from answering import ANSWER_SCHEMA, answer_prompt, validate_answer
+from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
+from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
+from kaizen import run_kaizen
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent
@@ -33,6 +38,10 @@ TEXT_DIR = DOCS_DIR / "eka_text_sources"
 INDEX_DIR = Path(os.getenv("EIS_INDEX_DIR", str(ROOT / "data")))
 DATABASE_PATH = Path(os.getenv("EIS_DATABASE_PATH", str(INDEX_DIR / "eka.sqlite3")))
 INDEX_LOCK = threading.RLock()
+KAIZEN_CONCURRENCY = threading.BoundedSemaphore(2)
+KAIZEN_RATE_LOCK = threading.RLock()
+KAIZEN_GLOBAL_ATTEMPTS = deque()
+KAIZEN_PRINCIPAL_ATTEMPTS = OrderedDict()
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 300
 MAX_PDF_TEXT = 250_000
@@ -40,28 +49,43 @@ MAX_TEXT_LENGTH = 200_000
 MAX_SOURCE_CHUNKS = 500
 EMBEDDING_MODEL = os.getenv("EIS_EMBEDDING_MODEL", "gemini-embedding-001")
 EMBEDDING_DIM = int(os.getenv("EIS_EMBEDDING_DIM", "768"))
-GENERATION_MODEL = os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.5-flash-lite")
+GENERATION_MODEL = os.getenv("GEMINI_GENERATION_MODEL", DEFAULT_MODEL)
 MIN_SCORE = float(os.getenv("EIS_MIN_RELEVANCE", "0.45"))
 TOP_K = int(os.getenv("EIS_TOP_K", "5"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=95000, retry_options=types.HttpRetryOptions(attempts=1))) if GEMINI_API_KEY else None
 store = KnowledgeStore(DATABASE_PATH)
 chunks, vectors = [], None
 index_error = False
 
-app = FastAPI(title="EKA — Enterprise Knowledge Assistant", version="3.0.0")
+app = FastAPI(title="EKA — Enterprise Knowledge Assistant", version="4.0.0")
 admin_auth = AdminAuth()
+reader_auth = ReaderAuth()
 app.add_middleware(SourceBodyGuard, auth=admin_auth)
 app.add_middleware(AdminNoStore)
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
                    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
 
+class HistoryQuestion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    question: str = Field(min_length=2, max_length=2000)
+
 class ChatRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
     top_k: Optional[int] = Field(default=None, ge=1, le=10)
-    department: Optional[str] = None
+    department: Optional[str] = Field(default=None, max_length=80)
     company: Optional[str] = Field(default=None, max_length=200)
+    history: list[HistoryQuestion] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode='after')
+    def bounded_history(self):
+        if sum(len(item.question) for item in self.history) > 6000:
+            raise ValueError('Prior questions must total at most 6000 characters.')
+        return self
+
+class KaizenRequest(ChatRequest):
+    company: str = Field(min_length=1, max_length=200)
 
 class Source(BaseModel):
     document: str
@@ -75,6 +99,8 @@ class Source(BaseModel):
     source_url: Optional[str] = None
     published_at: Optional[str] = None
     corpus_type: Optional[str] = None
+    department_ids: list[str] = Field(default_factory=list)
+    visibility: str = 'public'
 
 class ChatResponse(BaseModel):
     answer: str
@@ -83,6 +109,9 @@ class ChatResponse(BaseModel):
     sources: list[Source]
     suggested_questions: list[str] = []
     scope: Optional[str] = None
+    department_scope: Optional[str] = None
+    service_error: Optional[str] = None
+    model_used: Optional[str] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -91,6 +120,17 @@ class AdminLogin(BaseModel):
 class TextSource(BaseModel):
     title: str = Field(min_length=3, max_length=120)
     text: str = Field(min_length=20, max_length=MAX_TEXT_LENGTH)
+    company: Optional[str] = Field(default=None, max_length=200)
+    department_ids: list[str] = Field(default_factory=lambda: ['general'], min_length=1, max_length=len(DEPARTMENTS))
+    visibility: str = 'private'
+
+class SourceMetadata(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    document: str = Field(min_length=1, max_length=255)
+    title: Optional[str] = Field(default=None, min_length=3, max_length=120)
+    company: Optional[str] = Field(default=None, max_length=200)
+    department_ids: Optional[list[str]] = Field(default=None, min_length=1, max_length=len(DEPARTMENTS))
+    visibility: Optional[str] = None
 
 def require_client():
     if client is None:
@@ -108,7 +148,9 @@ def embed_texts(texts, task_type):
     all_vectors = []
     for start in range(0, len(texts), 16):
         result = api.models.embed_content(model=EMBEDDING_MODEL, contents=texts[start:start + 16],
-            config=types.EmbedContentConfig(task_type=task_type, output_dimensionality=EMBEDDING_DIM))
+            config=types.EmbedContentConfig(task_type=task_type, output_dimensionality=EMBEDDING_DIM,
+                http_options=types.HttpOptions(timeout=15000 if task_type == 'RETRIEVAL_QUERY' else 95000,
+                                              retry_options=types.HttpRetryOptions(attempts=1))))
         if not result.embeddings:
             raise RuntimeError("Embedding API returned no vectors")
         all_vectors.extend(np.asarray(item.values, dtype=np.float32) for item in result.embeddings)
@@ -167,7 +209,7 @@ def source_chunks(document, pages, metadata=None):
 def record_chunks(source):
     pages = extract_pdf(source.content) if source.media_type == "application/pdf" else [source.content.decode("utf-8")]
     return source_chunks(source.document, pages, {key: getattr(source, key) for key in
-        ("title", "company", "source_url", "published_at", "corpus_type")})
+        ("title", "company", "source_url", "published_at", "corpus_type", "department_ids", "visibility")})
 
 def import_legacy_sources():
     """One-time migration; stored DB bytes are authoritative afterward."""
@@ -253,17 +295,23 @@ def index_snapshot():
         ensure_index()
         return chunks, vectors
 
-def ingest_source(title, extension, data, pages, actor=None):
+def ingest_source(title, extension, data, pages, actor=None, company=None, department_ids=None, visibility='private'):
     global chunks, vectors
     slug = re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-_")[:64] or "source"
     document = f"{slug}-{hashlib.sha256(data).hexdigest()[:16]}{extension}"
+    ids = normalize_departments(department_ids)
+    if visibility not in {'public', 'private'}:
+        raise ValueError('Choose public or private source visibility.')
+    company = normalise(company) or None
     record = SourceRecord(document=document, content=data, media_type="application/pdf" if extension == ".pdf" else "text/plain",
-                          title=title, corpus_type="admin_upload")
-    added = source_chunks(document, pages)
+                          title=title, corpus_type="admin_upload", company=company, department_ids=ids, visibility=visibility)
+    added = source_chunks(document, pages, {'title': title, 'company': company, 'department_ids': ids, 'visibility': visibility, 'corpus_type': 'admin_upload'})
     if not added:
         raise HTTPException(422, "This source contains no usable text.")
     with INDEX_LOCK:
         try:
+            if any(item['sha256'] == hashlib.sha256(data).hexdigest() for item in store.catalogue()):
+                raise DuplicateSourceError('Duplicate source bytes')
             ensure_index()
             new_vectors = embed_texts([item["text"] for item in added], "RETRIEVAL_DOCUMENT")
             validate_vectors(new_vectors, len(added))
@@ -282,12 +330,39 @@ def ingest_source(title, extension, data, pages, actor=None):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
-    if request.url.path.startswith("/api/admin/"):
+    if request.url.path.startswith(("/api/admin/", "/api/access/")):
         return JSONResponse({"detail": [{key: value for key, value in item.items() if key not in {"input", "ctx"}} for item in exc.errors()]}, 422)
     return await request_validation_exception_handler(request, exc)
 
 def require_admin(authorization: Optional[str] = Header(default=None)):
     return admin_auth.require(authorization)
+
+def knowledge_principal(authorization=None):
+    if not authorization:
+        return {'role': 'public', 'department_ids': []}
+    try:
+        session = admin_auth.require(authorization)
+        return {**session, 'role': 'admin', 'department_ids': [key for key, _ in DEPARTMENTS]}
+    except HTTPException as error:
+        if error.status_code not in {401, 503}:
+            raise
+    try:
+        return reader_auth.require(authorization)
+    except HTTPException as error:
+        if error.status_code == 503:
+            raise HTTPException(401, 'Your knowledge session is invalid. Sign in again.') from error
+        raise
+
+def require_knowledge_access(authorization: Optional[str] = Header(default=None)):
+    return knowledge_principal(authorization)
+
+def department_scope(value):
+    if not value:
+        return None
+    try:
+        return normalize_department(value)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 def audit(action, actor, outcome):
     try:
@@ -320,8 +395,50 @@ def admin_logout(authorization: Optional[str] = Header(default=None)):
 def admin_audit(session=Depends(require_admin)):
     return {"events": store.recent_audit(50)}
 
+@app.post('/api/access/login')
+def reader_login(body: AdminLogin, request: Request):
+    try:
+        result = reader_auth.login(body.username, body.password, request.client.host if request.client else 'unknown')
+    except HTTPException:
+        audit('reader.login', None, 'denied')
+        raise
+    audit('reader.login', result['username'], 'success')
+    return result
+
+@app.get('/api/access/session')
+def reader_session(authorization: Optional[str] = Header(default=None)):
+    return reader_auth.require(authorization)
+
+@app.post('/api/access/logout')
+def reader_logout(authorization: Optional[str] = Header(default=None)):
+    session = reader_auth.require(authorization)
+    result = reader_auth.logout(authorization)
+    audit('reader.logout', session['username'], 'success')
+    return result
+
+@app.get('/api/departments')
+def departments(principal=Depends(require_knowledge_access)):
+    return {'departments': [{'id': key, 'name': name} for key, name in DEPARTMENTS],
+            'access': {'reader_login_enabled': bool(reader_auth.accounts), 'authenticated': principal['role'] != 'public',
+                       'role': principal['role'], 'department_ids': principal['department_ids']}}
+
+@app.post('/api/admin/sources/metadata')
+def update_source_metadata(body: SourceMetadata, session=Depends(require_admin)):
+    changes = body.model_dump(exclude_unset=True)
+    document = changes.pop('document')
+    try:
+        with INDEX_LOCK:
+            item = store.update_metadata(document, changes, session['username'])
+        return {'status': 'updated', 'document': document, 'catalogue': [item]}
+    except KeyError as error:
+        raise HTTPException(404, 'Source not found.') from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
 @app.post("/api/admin/sources/pdf")
-async def admin_pdf(file: UploadFile = File(...), session=Depends(require_admin)):
+async def admin_pdf(file: UploadFile = File(...), company: Optional[str] = Form(default=None, max_length=200),
+                    title: Optional[str] = Form(default=None, max_length=120), department_ids: str = Form(default='general', max_length=300),
+                    visibility: str = Form(default='private'), session=Depends(require_admin)):
     try:
         name = file.filename or ""
         if not name.lower().endswith(".pdf") or any(char in name for char in ("/", "\\", "\x00")) or any(ord(char) < 32 for char in name):
@@ -331,7 +448,11 @@ async def admin_pdf(file: UploadFile = File(...), session=Depends(require_admin)
             raise HTTPException(413, "PDF files must be at most 10 MiB.")
         try:
             pages = await run_in_threadpool(extract_pdf, data)
-            return await run_in_threadpool(ingest_source, Path(name).stem, ".pdf", data, pages, session["username"])
+            source_title = normalise(title) if title else Path(name).stem
+            if not 3 <= len(source_title) <= 120:
+                raise ValueError('Use a source title of 3–120 characters.')
+            ids = normalize_departments([part.strip() for part in department_ids.split(',')])
+            return await run_in_threadpool(ingest_source, source_title, ".pdf", data, pages, session["username"], company, ids, visibility)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     finally:
@@ -343,13 +464,18 @@ def admin_text(body: TextSource, session=Depends(require_admin)):
     if len(title) < 3 or len(text) < 20:
         raise HTTPException(422, "Use a title of at least 3 characters and text of at least 20 characters.")
     try:
-        return ingest_source(title, ".txt", text.encode("utf-8"), [text], session["username"])
+        if len(text) > MAX_TEXT_LENGTH:
+            raise ValueError('Normalized text exceeds the 200,000 character limit.')
+        return ingest_source(title, ".txt", text.encode("utf-8"), [text], session["username"], body.company, body.department_ids, body.visibility)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 @app.get("/api/documents")
-def documents():
-    catalogue = store.catalogue()
+def documents(department: Optional[str] = None, principal=Depends(require_knowledge_access)):
+    selected_department = department_scope(department)
+    catalogue = [item for item in store.catalogue() if accessible_source(item, principal, selected_department)]
+    for item in catalogue:
+        item['accessible'] = True
     # Metadata browsing must still work when Gemini is not configured or indexing is pending.
     compatible = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM) is not None
     if not compatible:
@@ -358,7 +484,10 @@ def documents():
     indexed = [item for item in catalogue if item["status"] == "indexed"]
     return {"documents": [item["document"] for item in indexed], "catalogue": catalogue,
             "companies": sorted({item["company"] for item in indexed if item["company"]}),
-            "database": {"engine": "sqlite", "sources": len(catalogue), "chunks": store.counts()["indexed_sections"] if compatible else 0}}
+            "database": {"engine": "sqlite", "sources": len(catalogue), "chunks": sum(item['sections'] for item in indexed) if compatible else 0},
+            'departments': [{'id': key, 'name': name} for key, name in DEPARTMENTS],
+            'access': {'role': principal['role'], 'authenticated': principal['role'] != 'public',
+                       'department_ids': principal['department_ids'], 'reader_login_enabled': bool(reader_auth.accounts)}}
 
 @app.on_event("startup")
 def startup():
@@ -370,12 +499,12 @@ def startup():
         print("Index pending:", type(exc).__name__)
 
 @app.get("/api/health")
-def health():
+def health(principal=Depends(require_knowledge_access)):
     compatible = store.load_snapshot(EMBEDDING_MODEL, EMBEDDING_DIM) is not None
-    catalogue = store.catalogue()
+    catalogue = [item for item in store.catalogue() if accessible_source(item, principal)]
     indexed = [item for item in catalogue if compatible and item["status"] == "indexed"]
     return {"status": "ok" if compatible else "index_pending",
-            "indexed_sections": store.counts()["indexed_sections"] if compatible else 0,
+            "indexed_sections": sum(item['sections'] for item in indexed) if compatible else 0,
             "documents": len(indexed), "embedding_model": EMBEDDING_MODEL, "generation_model": GENERATION_MODEL,
             "database": {"engine": "sqlite", "sources": len(catalogue)},
             "corpus_types": sorted({item["corpus_type"] for item in catalogue})}
@@ -388,7 +517,7 @@ def admin_reindex(x_admin_key: Optional[str] = Header(default=None)):
     count = rebuild_index()
     return {"status": "reindexed", "indexed_sections": count, "documents": len(set(item["source"] for item in chunks))}
 
-def refusal(reason, sources=None, suggestions=None, company=None):
+def refusal(reason, sources=None, suggestions=None, company=None, department=None, service_error=None):
     messages = {
         "empty_knowledge_base": "There are no indexed sources yet. Ask an administrator to add documents.",
         "index_unavailable": "The source database is available, but its search index is not ready. Ask an administrator to check indexing and Gemini settings.",
@@ -399,42 +528,113 @@ def refusal(reason, sources=None, suggestions=None, company=None):
         "invalid_evidence": "I couldn't match the answer to its cited source passages. Please review the related sources or retry.",
     }
     return ChatResponse(answer=messages.get(reason, messages["insufficient_evidence"]), grounded=False,
-                        refusal_reason=reason, sources=sources or [], suggested_questions=suggestions or [], scope=company)
+                        refusal_reason=reason, sources=sources or [], suggested_questions=suggestions or [], scope=company,
+                        department_scope=department, service_error=service_error)
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
     company = req.company.strip() if req.company else None
+    department = department_scope(req.department)
+    search_question, history = question_context(req.question, [item.model_dump() for item in req.history])
     try:
         local_chunks, local_vectors = index_snapshot()
     except Exception:
-        return refusal("index_unavailable", company=company)
+        return refusal("index_unavailable", company=company, department=department)
+    eligible = [index for index, item in enumerate(local_chunks) if accessible_source(item, principal, department)]
+    local_chunks = [local_chunks[index] for index in eligible]
+    local_vectors = local_vectors[eligible]
     if not local_chunks:
-        return refusal("empty_knowledge_base", company=company)
+        return refusal("empty_knowledge_base", company=company, department=department)
     if company and not any((item.get("company") or "").casefold() == company.casefold() for item in local_chunks):
-        return refusal("unknown_company", company=company)
+        return refusal("unknown_company", company=company, department=department)
     try:
-        query = embed_texts([req.question], "RETRIEVAL_QUERY")[0]
-    except Exception:
-        return refusal("embedding_error", company=company)
-    hits = hybrid_rank(req.question, local_chunks, local_vectors @ query, req.top_k or TOP_K, company, MIN_SCORE)
+        query = embed_texts([search_question], "RETRIEVAL_QUERY")[0]
+    except Exception as error:
+        return refusal("embedding_error", company=company, department=department, service_error=diagnostic('query_embedding', error, EMBEDDING_MODEL))
+    hits = hybrid_rank(search_question, local_chunks, local_vectors @ query, req.top_k or TOP_K, company, MIN_SCORE, department)
     if not hits:
-        return refusal("insufficient_evidence", company=company)
+        return refusal("insufficient_evidence", company=company, department=department)
     selected = [hit["chunk"] for hit in hits]
     sources = [Source(document=item["source"], page=item["page"], section=item["section"],
         version=item.get("version") or "Publication date not provided", relevance=round(hit["semantic_score"], 4),
-        excerpt=item["text"], **{key: item.get(key) for key in ("title", "company", "source_url", "published_at", "corpus_type")})
+        excerpt=item["text"], department_ids=list(item.get('department_ids') or ['general']), visibility=item.get('visibility', 'private'),
+        **{key: item.get(key) for key in ("title", "company", "source_url", "published_at", "corpus_type")})
         for hit in hits for item in [hit["chunk"]]]
     suggestions = source_questions(selected, company)
     try:
-        result = require_client().models.generate_content(model=GENERATION_MODEL,
-            contents=answer_prompt(req.question, selected, company),
-            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=ANSWER_SCHEMA))
+        result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department), ANSWER_SCHEMA, GENERATION_MODEL)
         decision = validate_answer(result.text or "", selected)
     except ValueError:
-        return refusal("invalid_evidence", sources, suggestions, company)
-    except Exception:
-        return refusal("generation_error", sources, suggestions, company)
+        return refusal("invalid_evidence", sources, suggestions, company, department)
+    except Exception as error:
+        return refusal("generation_error", sources, suggestions, company, department, diagnostic('generation_failed', error, GENERATION_MODEL))
     if not decision["supported"]:
-        return refusal("insufficient_evidence", sources, suggestions, company)
+        return refusal("insufficient_evidence", sources, suggestions, company, department)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,
-                        suggested_questions=suggestions, scope=company)
+                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used)
+
+
+def require_kaizen_budget(principal):
+    """Cap expensive research across the process; public requests share only global cap."""
+    now = time.monotonic()
+    with KAIZEN_RATE_LOCK:
+        while KAIZEN_GLOBAL_ATTEMPTS and KAIZEN_GLOBAL_ATTEMPTS[0] <= now - 600:
+            KAIZEN_GLOBAL_ATTEMPTS.popleft()
+        if len(KAIZEN_GLOBAL_ATTEMPTS) >= 20:
+            wait = max(1, int(600 - (now - KAIZEN_GLOBAL_ATTEMPTS[0])) + 1)
+            raise HTTPException(429, 'Research capacity is temporarily limited. Wait and retry.', headers={'Retry-After': str(wait)})
+        # A proxy peer IP can represent many unrelated visitors. Authenticated
+        # account identity is stable across tokens; anonymous traffic uses no
+        # fabricated device identity or restrictive shared-IP bucket.
+        if principal['role'] != 'public':
+            key = hashlib.sha256((principal['role'] + ':' + principal.get('username', '')).encode()).digest()
+            bucket = KAIZEN_PRINCIPAL_ATTEMPTS.pop(key, deque())
+            while bucket and bucket[0] <= now - 300:
+                bucket.popleft()
+            KAIZEN_PRINCIPAL_ATTEMPTS[key] = bucket
+            if len(bucket) >= 3:
+                wait = max(1, int(300 - (now - bucket[0])) + 1)
+                raise HTTPException(429, 'You have reached the short-term research limit. Wait and retry.', headers={'Retry-After': str(wait)})
+            bucket.append(now)
+            while len(KAIZEN_PRINCIPAL_ATTEMPTS) > 1024:
+                KAIZEN_PRINCIPAL_ATTEMPTS.popitem(last=False)
+        KAIZEN_GLOBAL_ATTEMPTS.append(now)
+
+
+@app.post('/api/kaizen')
+def kaizen(req: KaizenRequest, principal=Depends(require_knowledge_access)):
+    department = department_scope(req.department)
+    company = req.company.strip()
+    history = [item.model_dump() for item in req.history]
+    catalogue = [item for item in store.catalogue() if accessible_source(item, principal, department)
+                 and (item.get('company') or '').casefold() == company.casefold()]
+    # Unknown/inaccessible companies get the same refusal. No hidden names,
+    # excerpts, registry differences or provider requests reveal private sources.
+    if not catalogue:
+        result = run_kaizen(None, [], [], company, req.question, history, GENERATION_MODEL)
+        result['department_scope'] = department
+        return result
+    try:
+        snapshot_chunks, _ = index_snapshot()
+    except Exception:
+        result = run_kaizen(None, catalogue, [], company, req.question, history, GENERATION_MODEL)
+        result.update(status='error', refusal_reason='index_unavailable', department_scope=department,
+                      executive_summary='The accessible company sources are saved, but their search index is not ready. Retry after indexing is available.')
+        return result
+    permitted_documents = {item['document'] for item in catalogue}
+    scoped_chunks = [item for item in snapshot_chunks if item['source'] in permitted_documents
+                     and accessible_source(item, principal, department)
+                     and (item.get('company') or '').casefold() == company.casefold()]
+    if not scoped_chunks or client is None:
+        result = run_kaizen(None, catalogue, scoped_chunks, company, req.question, history, GENERATION_MODEL)
+        result['department_scope'] = department
+        return result
+    if not KAIZEN_CONCURRENCY.acquire(blocking=False):
+        raise HTTPException(429, 'Two research analyses are already running. Wait and retry.', headers={'Retry-After': '30'})
+    try:
+        require_kaizen_budget(principal)
+        result = run_kaizen(client, catalogue, scoped_chunks, company, req.question, history, GENERATION_MODEL)
+        result['department_scope'] = department
+        return result
+    finally:
+        KAIZEN_CONCURRENCY.release()

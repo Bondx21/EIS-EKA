@@ -4,9 +4,20 @@ const routes = new Map([
   ['/api/admin/login', 'POST'], ['/api/admin/session', 'GET'],
   ['/api/admin/logout', 'POST'], ['/api/admin/sources/pdf', 'POST'],
   ['/api/admin/sources/text', 'POST'], ['/api/admin/audit', 'GET'],
+  ['/api/departments', 'GET'], ['/api/access/login', 'POST'],
+  ['/api/access/session', 'GET'], ['/api/access/logout', 'POST'],
+  ['/api/admin/sources/metadata', 'POST'], ['/api/kaizen', 'POST'],
 ])
 const MAX_BODY = 10 * 1024 * 1024 + 64 * 1024
 const permittedHeaders = new Set(['accept', 'content-type', 'authorization'])
+
+function permittedQuery(url) {
+  if (!url.search) return true
+  // Only catalogue filtering accepts a query; credentials never belong in URLs.
+  if (url.pathname !== '/api/documents') return false
+  const entries = [...url.searchParams.entries()]
+  return entries.length === 1 && entries[0][0] === 'department' && /^[a-z][a-z0-9_-]{0,39}$/.test(entries[0][1])
+}
 
 function reply(body, status, origin, extras = {}) {
   const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin', ...extras })
@@ -43,7 +54,7 @@ export default {
     const origin = request.headers.get('Origin')
     if (origin && !allowedOrigins.includes(origin)) return reply({ detail: 'Origin not allowed' }, 403, null)
     const expectedMethod = routes.get(url.pathname)
-    if (!expectedMethod || url.search) return reply({ detail: 'Route not found' }, 404, origin)
+    if (!expectedMethod || !permittedQuery(url)) return reply({ detail: 'Route not found' }, 404, origin)
     if (request.method === 'OPTIONS') {
       const method = request.headers.get('Access-Control-Request-Method')
       const headers = (request.headers.get('Access-Control-Request-Headers') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
@@ -72,7 +83,9 @@ export default {
     catch (error) { return reply({ detail: error instanceof RangeError ? 'Request body is too large' : 'Request body could not be read' }, error instanceof RangeError ? 413 : 400, origin) }
     let upstream
     try {
-      upstream = await fetch(new URL(url.pathname, backend), { method: expectedMethod, headers, body, redirect: 'manual' })
+      const target = new URL(url.pathname, backend)
+      target.search = url.search
+      upstream = await fetch(target, { method: expectedMethod, headers, body, redirect: 'manual' })
     } catch { return reply({ detail: 'Backend could not be reached' }, 502, origin) }
     if (upstream.status >= 300 && upstream.status < 400) return reply({ detail: 'Backend returned an unexpected redirect' }, 502, origin)
     const responseHeaders = new Headers({ 'Content-Type': upstream.headers.get('Content-Type') || 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin' })

@@ -15,9 +15,9 @@ export function SettingsView({ apiBase, health, onSave, onReset, onTest, toast }
   const checked = health.state === 'ok' && Boolean(health.at) && Boolean(health.data)
   const checking = health.state === 'checking'
   return <div className="view-stack">
-    <div className="section-heading"><div><p className="eyebrow">Connection preferences</p><h2>Connect your knowledge API</h2><p className="muted">Choose the API that answers your questions. No keys are stored in the frontend.</p></div></div>
+    <div className="section-heading"><div><p className="eyebrow">Connection preferences</p><h2>Your connection, your preferences</h2><p className="muted">Connect to the service that searches your company documents and answers your questions.</p></div></div>
     <div className="settings-grid">
-      <section className="panel settings-main"><div className="section-heading"><div><h3>API connection</h3><p className="muted">Saved locally under <code>eka-api-url</code>.</p></div><Icon name="globe" /></div><form onSubmit={event => { event.preventDefault(); valid(onSave) }}>
+      <section className="panel settings-main"><div className="section-heading"><div><h3>API connection</h3><p className="muted">Your connection is remembered in this browser.</p></div><Icon name="globe" /></div><form onSubmit={event => { event.preventDefault(); valid(onSave) }}>
         <label className="field" htmlFor="api-base"><span>API base URL</span><input id="api-base" type="url" autoComplete="off" spellCheck={false} value={draft} aria-invalid={Boolean(validation)} aria-describedby="api-help api-validation" onChange={event => { setDraft(event.target.value); setValidation('') }} placeholder={DEFAULT_API} /></label>
         <p className="field-help muted" id="api-help">Use an HTTP or HTTPS base URL without credentials, query parameters, or a fragment.</p><p className="field-error" id="api-validation" role={validation ? 'alert' : undefined}>{validation}</p>
         <div className="button-row"><button className="button" type="submit">Save API URL</button><button className="button button-secondary" type="button" onClick={() => valid(onTest)} disabled={checking}><Icon name="refresh" />{checking ? 'Testing connection…' : 'Test connection'}</button></div>

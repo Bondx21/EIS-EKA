@@ -1,5 +1,20 @@
 # Manual test checklist
 
+## Department and Kaizen upgrade
+
+- [ ] Visitors can see public references but no private document names, excerpts or company names.
+- [ ] Employee sign-in grants only server-assigned private departments; administrator access can manage sources.
+- [ ] Department cards show accessible source counts and open a question with the correct department selected.
+- [ ] Company/department changes start separate conversations; follow-up questions send only bounded earlier questions.
+- [ ] Private questions, answers, excerpts and Kaizen reports never enter browser storage.
+- [ ] Logout/expiry/API or principal changes immediately clear private UI/history/metrics; delayed responses cannot restore them.
+- [ ] Source company/department/audience classification is enforced by the server; choosing public explicitly publishes content.
+- [ ] Kaizen separates local quotation evidence from externally supported research text and proposed outcomes.
+- [ ] Missing comparable metrics stay unavailable; negative numeric values preserve their sign and zero baseline.
+- [ ] Kaizen research failure/timeout does not produce invented scores or unsupported improvement claims.
+- [ ] The `index_pending` service appears reachable; model/quota/provider errors show appropriate recovery guidance.
+- [ ] Check all eight views, keyboard controls and mobile layouts against the real updated API after deployment.
+
 Run against a local test backend or deployed service and record actual outcomes in VALIDATION.md. These are checks to perform, not claims of live completion.
 
 ## Admin access and source entry

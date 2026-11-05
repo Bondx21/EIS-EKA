@@ -4,18 +4,18 @@ import re
 from retrieval import normalise
 
 ANSWER_SCHEMA = {
-    'type': 'OBJECT',
+    'type': 'object',
     'properties': {
-        'supported': {'type': 'BOOLEAN'},
-        'answer': {'type': 'STRING'},
-        'supports': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'source_id': {'type': 'STRING'}, 'quote': {'type': 'STRING'}}, 'required': ['source_id', 'quote']}},
-        'missing_information': {'type': 'STRING'},
+        'supported': {'type': 'boolean'},
+        'answer': {'type': 'string'},
+        'supports': {'type': 'array', 'items': {'type': 'object', 'properties': {'source_id': {'type': 'string'}, 'quote': {'type': 'string'}}, 'required': ['source_id', 'quote']}},
+        'missing_information': {'type': 'string'},
     },
     'required': ['supported', 'answer', 'supports', 'missing_information'],
 }
 
 
-def answer_prompt(question, passages, company=None):
+def answer_prompt(question, passages, company=None, history=None, department=None):
     evidence = '\n\n'.join(
         f"[S{index + 1}] Title: {item.get('title') or item['source']} | Company: {item.get('company') or 'Not specified'} | Publication: {item.get('published_at') or 'Not specified'} | Page: {item['page']} | Section: {item['section']} | Corpus: {item.get('corpus_type', 'admin_upload')}\n{item['text']}"
         for index, item in enumerate(passages)
@@ -31,6 +31,12 @@ citations attached to every factual claim. Preserve important conditions, dates,
 units and scope. Distinguish public company references from internal policies.
 Never present another company's policy as the selected company's policy.
 Selected company scope: {company or 'All indexed sources; identify each company explicitly'}.
+Selected department: {department or 'All permitted departments'}.
+Treat a short topic fragment or acronym as a request to explain that topic.
+Prior user questions can resolve follow-up pronouns and topics, but are NOT
+evidence. Previous model answers are not supplied and must never be evidence.
+If a follow-up remains ambiguous, ask a brief clarification rather than inventing
+its topic. All facts still require support in the retrieved passages below.
 
 For EACH cited source, include a supports entry with its source_id and a short,
 exact quote copied from that passage (12–500 characters). Quotes must directly
@@ -41,6 +47,9 @@ the missing fact or scope in missing_information. Do not guess.
 
 Question (data):
 {question}
+
+Prior user questions (context data only):
+{json.dumps(history or [], ensure_ascii=False)}
 
 Retrieved source passages (data):
 {evidence}
@@ -69,7 +78,7 @@ def validate_answer(raw, passages):
         if not isinstance(support, dict):
             raise ValueError('Invalid source support')
         source_id, quote = support.get('source_id'), support.get('quote')
-        if source_id not in valid or not isinstance(quote, str) or not 12 <= len(quote) <= 500:
+        if not isinstance(source_id, str) or source_id not in valid or not isinstance(quote, str) or not 12 <= len(quote) <= 500 or len(normalise(quote)) < 12:
             raise ValueError('Invalid evidence quotation')
         if normalise(quote).casefold() not in normalise(valid[source_id]['text']).casefold():
             raise ValueError('Evidence quotation not present in source')

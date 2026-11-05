@@ -1,0 +1,50 @@
+.department-grid,.kaizen-improvement-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.department-card {display:flex;flex-direction:column;gap:12px}
+.department-card .button {align-self:flex-start;margin-top:auto}
+.department-source-preview {font-size:13px;color:var(--muted);min-height:40px}
+.employee-login-panel,.metadata-editor {display:flex;flex-direction:column;gap:16px}
+.employee-login-form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:end}
+.employee-login-form .button {grid-column:1/-1;justify-self:start}
+.source-classification {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin-bottom:20px}
+.source-classification .department-checks {grid-column:1/-1;border:1px solid var(--border-soft);border-radius:12px;padding:13px 15px;margin:0;min-width:0}
+.department-checks legend {font-size:13px;font-weight:600;padding:0 5px}
+.department-checks > div {display:flex;gap:10px 20px;flex-wrap:wrap}
+.department-checks label {display:flex;gap:7px;align-items:center;font-size:13px;cursor:pointer}
+.department-checks input {accent-color:var(--accent-solid)}
+.source-classification .field-help {align-self:end}
+.metadata-editor form {display:flex;flex-direction:column;gap:15px}
+.metadata-editor form > .button {align-self:flex-start}
+.kaizen-view {max-width:1220px;margin:0 auto}
+.kaizen-composer-panel {display:flex;flex-direction:column;gap:18px}
+.kaizen-scope-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.kaizen-scope-row .field select,.source-classification .field select,.metadata-editor .field select {width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text)}
+.kaizen-composer-panel .composer-textarea {border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px;background:var(--surface);min-height:108px}
+.kaizen-question-context {border-left:2px solid var(--border);padding-left:12px;font-size:14px;color:var(--muted)}
+.kaizen-report h3 {margin-bottom:14px}
+.kaizen-summary-text {white-space:pre-wrap;font-size:16px;line-height:1.75}
+.kaizen-status-note {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}
+.kaizen-facts {padding-left:22px;margin:16px 0;display:flex;flex-direction:column;gap:12px}
+.kaizen-references {display:inline-flex;gap:5px;flex-wrap:wrap;margin-left:5px}
+.kaizen-comparator-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.kaizen-comparator-grid article,.kaizen-improvement-grid article {display:flex;flex-direction:column;gap:12px}
+.kaizen-improvement-grid h3 {font-size:20px;margin:0}
+.improvement-measure {padding:14px;border:1px solid var(--border-soft);border-radius:12px;margin-top:auto;background:var(--surface-raised)}
+.improvement-measure p {margin-top:7px}
+.kaizen-case-list,.kaizen-evidence-list {display:flex;flex-direction:column;gap:20px}
+.kaizen-case-list article,.kaizen-evidence-list article {padding-top:16px;border-top:1px solid var(--border-soft);display:flex;flex-direction:column;gap:10px}
+.kaizen-evidence-list blockquote {margin:0;padding:12px 16px;border-left:3px solid var(--border);background:var(--surface-raised);font-size:14px;white-space:pre-wrap}
+.kaizen-evidence-list a {display:inline-flex;align-items:center;gap:5px;align-self:flex-start}
+.kaizen-chart .muted {margin-bottom:16px}
+.comparison-bars {display:flex;flex-direction:column;gap:14px;margin:22px 0}
+.comparison-bar-row {display:grid;grid-template-columns:minmax(100px,180px) minmax(80px,1fr) minmax(70px,130px);gap:15px;align-items:center;font-size:13px}
+.comparison-bar-track {position:relative;height:14px;border-radius:4px;background:var(--surface-raised);overflow:hidden}
+.comparison-bar-track > span {position:absolute;display:block;height:100%;background:var(--text);opacity:.75;border-radius:4px}
+.comparison-bar-track > i {position:absolute;top:0;bottom:0;border-left:1px solid var(--muted);opacity:.6}
+.comparison-bar-row strong {text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.kaizen-chart .table-wrap {margin:18px 0}
+.kaizen-chart .field-help {font-size:12px}
+.chat-first-layout .composer-tools {flex-wrap:wrap;gap:7px;min-width:0}
+.chat-first-layout .chat-company-picker select {max-width:170px}
+.history-private-note {color:var(--warning);font-size:12px}
+@media(max-width:900px) {.department-grid,.kaizen-improvement-grid,.kaizen-comparator-grid {grid-template-columns:1fr}.kaizen-scope-row {gap:12px}.chat-first-layout .chat-company-picker select {max-width:145px}}
+@media(max-width:600px) {.kaizen-scope-row,.employee-login-form,.source-classification {grid-template-columns:1fr}.source-classification .department-checks,.employee-login-form .button {grid-column:auto}.comparison-bar-row {grid-template-columns:95px minmax(50px,1fr) 75px;gap:8px;font-size:11px}.kaizen-summary-text {font-size:14px}.chat-first-layout .chat-company-picker select {max-width:125px}.kaizen-references {margin-left:0}.kaizen-composer-panel .button-row {align-items:flex-start}.department-grid,.kaizen-improvement-grid {gap:12px}}

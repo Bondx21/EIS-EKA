@@ -5,6 +5,7 @@ export const MAX_SOURCE_TEXT = 200_000
 export interface AdminSession { access_token: string; token_type: 'bearer'; expires_at: string; username: string }
 export interface AdminIdentity { username: string; expires_at: string }
 export interface IngestionResult { status: 'indexed'; document: string; indexed_sections: number; documents: number; added_sections: number }
+export interface SourceClassification {company?:string;department_ids:string[];visibility:'public'|'private';title?:string}
 
 export class AdminError extends Error {
   constructor(message: string, public status?: number, public uncertain = false) { super(message); this.name = 'AdminError' }
@@ -89,15 +90,21 @@ function ingestion(value: unknown): IngestionResult {
   return value as unknown as IngestionResult
 }
 
-export async function uploadPdf(base: string, token: string, file: File): Promise<IngestionResult> {
+export async function uploadPdf(base: string, token: string, file: File, classification?:SourceClassification): Promise<IngestionResult> {
   if (!file.name.toLowerCase().endsWith('.pdf') || file.size === 0 || file.size > MAX_PDF_BYTES) throw new AdminError('Choose a non-empty PDF file of at most 10 MiB.')
   const body = new FormData()
   body.append('file', file)
+  if(classification){body.append('company',classification.company?.trim()||'');body.append('department_ids',classification.department_ids.join(','));body.append('visibility',classification.visibility);if(classification.title?.trim())body.append('title',classification.title.trim())}
   return ingestion(await request(base, '/api/admin/sources/pdf', { method: 'POST', body }, token, true))
 }
 
-export async function addText(base: string, token: string, title: string, text: string): Promise<IngestionResult> {
+export async function addText(base: string, token: string, title: string, text: string, classification?:SourceClassification): Promise<IngestionResult> {
   const cleanTitle = title.trim(), cleanText = text.trim()
   if (cleanTitle.length < 3 || cleanTitle.length > 120 || cleanText.length < 20 || text.length > MAX_SOURCE_TEXT) throw new AdminError('Enter a title of 3–120 characters and source text of 20–200,000 characters.')
-  return ingestion(await request(base, '/api/admin/sources/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: cleanTitle, text: cleanText }) }, token, true))
+  return ingestion(await request(base, '/api/admin/sources/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: cleanTitle, text: cleanText, ...(classification ? {company:classification.company?.trim()||null,department_ids:classification.department_ids,visibility:classification.visibility}: {}) }) }, token, true))
+}
+
+export async function updateSourceMetadata(base:string,token:string,document:string,classification:SourceClassification):Promise<void> {
+  const value=await request(base,'/api/admin/sources/metadata',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document,...classification,company:classification.company?.trim()||null})},token)
+  if(!isRecord(value)||value.status!=='updated'||value.document!==document)throw new AdminError('The service did not confirm the source classification. Refresh the catalogue before retrying.')
 }

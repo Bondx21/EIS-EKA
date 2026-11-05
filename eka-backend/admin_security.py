@@ -6,10 +6,12 @@ import os
 import secrets
 import threading
 import time
+import json
 from collections import OrderedDict, deque
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from departments import normalize_departments
 
 ITERATIONS = 600_000
 
@@ -106,6 +108,67 @@ class AdminAuth:
         return {"status": "logged_out"}
 
 
+class ReaderAuth(AdminAuth):
+    """Configured department readers; credentials never enter the source database."""
+    def __init__(self):
+        super().__init__()
+        self.accounts = {}
+        self.principals = {}
+        self.configuration_error = False
+        try:
+            raw = json.loads(os.getenv('READER_ACCOUNTS_JSON', '[]'))
+            if not isinstance(raw, list) or len(raw) > 100:
+                raise ValueError('Invalid reader configuration')
+            for account in raw:
+                if not isinstance(account, dict) or set(account) != {'username', 'password_hash', 'department_ids'}:
+                    raise ValueError('Invalid reader account')
+                username = account['username']
+                parsed = parse_password_hash(account['password_hash'])
+                if not isinstance(username, str) or not 1 <= len(username) <= 80 or username.strip() != username or parsed is None or username in self.accounts:
+                    raise ValueError('Invalid reader account')
+                self.accounts[username] = (parsed, normalize_departments(account['department_ids']))
+            self.ttl = max(300, min(int(os.getenv('READER_SESSION_SECONDS', '3600')), 86400))
+        except (ValueError, TypeError, KeyError):
+            self.accounts = {}
+            self.configuration_error = True
+
+    def require_config(self):
+        if not self.accounts:
+            raise HTTPException(503, 'Department reader sign-in is not configured on this server.')
+
+    def login(self, username, password, peer):
+        self.require_config()
+        with self.lock:
+            selected = username if username in self.accounts else next(iter(self.accounts))
+            self.username = selected
+            self.password_hash, ids = self.accounts[selected]
+            # Proxy peers can be shared. Keep a per-account/peer bucket plus the
+            # global cap so one employee's successful logins do not lock others.
+            bucket_account = selected if username in self.accounts else '<unknown>'
+            bucket_peer = peer + ':' + hashlib.sha256(bucket_account.encode()).hexdigest()[:16]
+            result = super().login(username, password, bucket_peer)
+            result.update(role='reader', department_ids=list(ids))
+            key = hashlib.sha256(result['access_token'].encode()).digest()
+            self.principals[key] = {'username': selected, 'role': 'reader', 'department_ids': list(ids)}
+            self.principals = {key: value for key, value in self.principals.items() if key in self.sessions}
+            return result
+
+    def require(self, authorization):
+        with self.lock:
+            session = super().require(authorization)
+            key = hashlib.sha256(authorization[7:].encode()).digest()
+            principal = self.principals.get(key)
+            if principal is None:
+                raise HTTPException(401, 'Your department session is invalid. Sign in again.')
+            return {**principal, 'expires_at': session['expires_at']}
+
+    def logout(self, authorization):
+        with self.lock:
+            result = super().logout(authorization)
+            self.principals.pop(hashlib.sha256(authorization[7:].encode()).digest(), None)
+            return result
+
+
 class UploadBodyTooLarge(Exception):
     pass
 
@@ -115,7 +178,7 @@ class AdminNoStore:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope.get("path", "").startswith("/api/admin/"):
+        if scope["type"] != "http" or not scope.get("path", "").startswith(("/api/admin/", "/api/access/")):
             return await self.app(scope, receive, send)
 
         async def no_store(message):

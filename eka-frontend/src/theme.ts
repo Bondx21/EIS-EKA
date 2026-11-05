@@ -31,9 +31,9 @@ export function applyMode(mode: Mode): void {
   }
   document.documentElement.dataset.theme = resolve(mode)
   document.documentElement.style.colorScheme = resolve(mode)
-  document.documentElement.style.backgroundColor = resolve(mode) === 'dark' ? '#141416' : '#f7f6f2'
+  document.documentElement.style.backgroundColor = resolve(mode) === 'dark' ? '#181818' : '#faf9f6'
   const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (favicon) favicon.href = resolve(mode) === 'dark' ? '/favicon-dark.svg' : '/favicon.svg'
+  if (favicon) favicon.href = resolve(mode) === 'dark' ? '/favicon-dark.png' : '/favicon.png'
 }
 
 /** Subscribe only in System mode, and detach when the mode or component changes. */

@@ -20,6 +20,12 @@ describe('truthful answer failure guidance',()=>{
     expect(answerStatus(false,'insufficient_evidence')).toBe('No supported answer yet')
     expect(answerGuidance('insufficient_evidence',5)).toContain('do not establish the answer')
   })
+  it('separates model and quota failures from missing company knowledge',()=>{
+    expect(answerStatus(false,'generation_error','model_unavailable')).toBe('Configured answer model unavailable')
+    expect(answerGuidance('generation_error',5,'quota_exhausted')).toContain('billing or quota')
+    expect(answerGuidance('generation_error',5,'model_unavailable')).toContain('model selection')
+    expect(answerGuidance('embedding_error',0,'provider_access_denied')).toContain('model permissions')
+  })
   it('refreshes actual company and public-source choices when returning from the library',async()=>{
     const empty={documents:[],catalogue:[],companies:[]}
     const ready={documents:['tps.txt'],catalogue:[{document:'tps.txt',company:'Toyota Motor Corporation',status:'indexed',corpus_type:'public_company_reference'}],companies:['Toyota Motor Corporation']}

@@ -3,6 +3,7 @@ from collections import Counter
 import math
 import re
 import unicodedata
+from departments import normalize_department
 
 STOP_WORDS = set('a an the and or of to in on at for from with by as is are was were be been it its this that these those what which who how when where why can could do does did would should must please tell me about explain describe according'.split())
 EXPANSIONS = {
@@ -11,7 +12,31 @@ EXPANSIONS = {
     'ppe': ['personal', 'protective', 'equipment'],
     'ghg': ['greenhouse', 'gas'],
     'co2': ['carbon', 'dioxide'],
+    'sop': ['standard', 'operating', 'procedure'],
+    'tpm': ['total', 'productive', 'maintenance'],
+    'qc': ['quality', 'control'],
+    'qa': ['quality', 'assurance'],
+    'ehs': ['environment', 'health', 'safety'],
 }
+
+ACRONYM_PHRASES = {'jit': 'Just-in-Time', 'tps': 'Toyota Production System',
+    'ppe': 'personal protective equipment', 'ghg': 'greenhouse gas',
+    'sop': 'standard operating procedure', 'tpm': 'total productive maintenance',
+    'qc': 'quality control', 'qa': 'quality assurance', 'ehs': 'environment health and safety'}
+
+
+def question_context(question, history=None):
+    """Expand terminology and use prior questions only for deictic follow-ups."""
+    question = normalise(question)
+    query = re.sub(r'\b(' + '|'.join(ACRONYM_PHRASES) + r')\b',
+                   lambda match: match.group(0) + ' (' + ACRONYM_PHRASES[match.group(0).casefold()] + ')', question, flags=re.I)
+    prior = [normalise(item.get('question', '')) for item in (history or []) if isinstance(item, dict)]
+    prior = [item for item in prior if item][-6:]
+    followup = bool(re.search(r'\b(it|its|that|this|those|these|they|their|them|more|example|examples|advantages|disadvantages)\b', question, re.I)) or len(tokens(question)) <= 1
+    if prior and followup:
+        # A prior question supplies a topic, never facts or generated answer text.
+        query += '\nPrior question topic: ' + prior[-1][:2000]
+    return query, prior
 
 
 def normalise(text):
@@ -89,9 +114,12 @@ def bm25(question, chunks):
     return scores
 
 
-def hybrid_rank(question, chunks, semantic_scores, limit=5, company=None, minimum=.45):
+def hybrid_rank(question, chunks, semantic_scores, limit=5, company=None, minimum=.45, department=None):
     """Fuse semantic and exact terminology ranks; scoped sources never leak across companies."""
-    scoped = [index for index, item in enumerate(chunks) if not company or (item.get('company') or '').casefold() == company.casefold()]
+    department = normalize_department(department) if department else None
+    scoped = [index for index, item in enumerate(chunks)
+              if (not company or (item.get('company') or '').casefold() == company.casefold())
+              and (not department or department in item.get('department_ids', ['general']))]
     if not scoped:
         return []
     lexical = bm25(question, [chunks[index] for index in scoped])
