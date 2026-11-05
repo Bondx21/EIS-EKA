@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from answering import AnswerIntegrityError, support_examples, validate_answer, answer_prompt
+from answering import AnswerIntegrityError, source_excerpt_answer, support_examples, validate_answer, answer_prompt
 from retrieval import question_context
 
 PASSAGES = [{'source': 'safety.pdf', 'page': 3, 'section': 'Workplace safety', 'text': 'Provide a safe and healthy working environment for all employees.', 'company': 'Toyota', 'corpus_type': 'public_company_reference'}]
@@ -104,3 +104,37 @@ def test_rewritten_hyphens_in_a_free_quote_remain_a_literal_mismatch():
         validate_answer(result(answer='Just-in-Time synchronizes production. [S1]',
             supports=[{'source_id': 'S1', 'quote_id': '', 'quote': 'Just in time synchronizes production and replenishment.'}]), passages)
     assert error.value.reason == 'quote_mismatch'
+
+
+@pytest.mark.parametrize('question,history', [
+    ('Just in time', []), ('produce only when needed', []),
+    ('why does that help?', ['Just in time']), ('tell me more', ['Just in time']),
+])
+def test_basic_concept_recovery_is_only_a_validated_literal_source_excerpt(question, history):
+    text = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    passages = [{'text': text}]
+    lookup, _ = question_context(question, [{'question': item} for item in history])
+    answer = source_excerpt_answer(question, passages, history, lookup)
+    assert answer['supported'] and answer['answer'] == 'Source excerpt:\n\n“' + text + '” [S1]'
+
+
+def test_natural_stop_machine_phrase_can_recover_only_the_literal_jidoka_concept():
+    text = 'Jidoka adds human judgement to automation and makes abnormalities visible.'
+    answer = source_excerpt_answer('stop the machine when something goes wrong', [{'text': text}])
+    assert answer['supported'] and text in answer['answer']
+
+
+@pytest.mark.parametrize('question', [
+    'What pressure should our machine use?', 'Give exact JIT instructions for our factory',
+    'Compare JIT costs with Ford', 'How many parts must we keep for JIT?',
+    'why does that help?', 'Examples of injuries in our factory',
+])
+def test_excerpt_recovery_does_not_guess_specific_quantitative_or_ambiguous_answers(question):
+    passages = [{'text': 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'}]
+    assert source_excerpt_answer(question, passages) is None
+
+
+def test_a_topic_mention_or_invalid_embedded_citation_cannot_prove_an_excerpt_answer():
+    assert source_excerpt_answer('Just in time', [{'text': 'The two pillars are jidoka and Just-in-Time.'}]) is None
+    text = 'Just-in-Time synchronizes production according to [S999] when needed.'
+    assert source_excerpt_answer('Just in time', [{'text': text}]) is None

@@ -26,7 +26,7 @@ from google.genai import types
 from admin_security import AdminAuth, ReaderAuth, SourceBodyGuard, AdminNoStore
 from knowledge_store import KnowledgeStore, SourceRecord, DuplicateSourceError
 from retrieval import normalise, split_passages, hybrid_rank, lexical_rank, source_questions, question_context
-from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, validate_answer
+from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, source_excerpt_answer, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
 from kaizen import run_kaizen, DEFAULT_MODEL as DEFAULT_KAIZEN_MODEL
@@ -120,6 +120,7 @@ class ChatResponse(BaseModel):
     model_used: Optional[str] = None
     validation_error: Optional[str] = None
     retrieval_mode: Optional[str] = None
+    answer_method: Optional[str] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -619,7 +620,16 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
     try:
         result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
     except Exception as error:
-        return refusal("generation_error", sources, suggestions, company, department, diagnostic('generation_failed', error, GENERATION_MODEL), retrieval_mode=mode)
+        failure = diagnostic('generation_failed', error, GENERATION_MODEL)
+        local_error = isinstance(error, (TypeError, ValueError, AttributeError, KeyError))
+        attempted = failure != 'provider_error' or (not local_error and (
+            bool(getattr(error, '_eka_model_used', None)) or isinstance(error, TimeoutError)))
+        excerpt = source_excerpt_answer(req.question, selected, history, search_question) if attempted else None
+        if excerpt:
+            return ChatResponse(answer=excerpt['answer'], grounded=True, sources=sources,
+                suggested_questions=suggestions, scope=company, department_scope=department,
+                retrieval_mode=mode, answer_method='source_excerpt', model_used=None, service_error=failure)
+        return refusal("generation_error", sources, suggestions, company, department, failure, retrieval_mode=mode)
     try:
         decision = validate_answer(result.text or "", selected, search_question)
     except (ValueError, TypeError) as error:
@@ -630,7 +640,7 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
     if not decision["supported"]:
         return refusal("insufficient_evidence", sources, suggestions, company, department, retrieval_mode=mode)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,
-                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode)
+                        suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode, answer_method='model')
 
 
 def require_kaizen_budget(principal):

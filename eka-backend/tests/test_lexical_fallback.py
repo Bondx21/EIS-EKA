@@ -112,3 +112,46 @@ def test_kaizen_receives_only_real_authorized_passages_without_vectors(api):
     assert {item['document'] for item in captured[-1][0]} == {source.document}
     assert {item['source'] for item in captured[-1][1]} == {source.document}
     assert 'PRIVATE-FINANCE-CONTENT' not in str(captured)
+
+
+def test_provider_failure_recovers_basic_topic_with_literal_evidence_and_no_model_claim(api):
+    text = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    register(api, 'production.txt', text)
+    register(api, 'private.txt', 'PRIVATE-FINANCE-CONTENT explains Just-in-Time costs.', 'finance', 'private')
+    failing_embeddings(api, [])
+    def unavailable(*args, **kwargs):
+        error = EmbeddingQuotaError('PRIVATE-GENERATION-BODY')
+        error.code = 503
+        raise error
+    api.monkeypatch.setattr(api.main, 'generate_structured', unavailable)
+    for question, history in [('Just in time', []), ('why does that help?', [{'question': 'Just in time'}])]:
+        result = api.client.post('/api/chat', json={'question': question, 'history': history}).json()
+        assert result['grounded'] and result['answer_method'] == 'source_excerpt'
+        assert result['model_used'] is None and result['retrieval_mode'] == 'lexical'
+        assert result['answer'] == 'Source excerpt:\n\n“' + text + '” [S1]'
+        assert result['sources'][0]['document'] == 'production.txt'
+    refused = api.client.post('/api/chat', json={'question': 'How many parts must we keep for JIT?'}).json()
+    assert not refused['grounded'] and refused['answer_method'] is None
+
+
+def test_bad_model_quote_still_refuses_without_provider_excerpt_recovery(api):
+    register(api, 'production.txt', 'Just-in-Time synchronizes production so only what is needed is made when it is needed.')
+    failing_embeddings(api, [])
+    def invalid_answer(*args, **kwargs):
+        return SimpleNamespace(text=json.dumps({'supported': True, 'answer': 'Just-in-Time manages production. [S1]',
+            'supports': [{'source_id': 'S1', 'quote_id': '', 'quote': 'Invented source quotation that never occurred.'}], 'missing_information': ''})), 'offline-fixture-model'
+    api.monkeypatch.setattr(api.main, 'generate_structured', invalid_answer)
+    result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
+    assert not result['grounded'] and result['refusal_reason'] == 'invalid_evidence'
+    assert result['answer_method'] is None and result['validation_error'] == 'quote_mismatch'
+
+
+def test_real_generator_invalid_client_does_not_mask_a_local_programming_error(api):
+    register(api, 'production.txt', 'Just-in-Time synchronizes production so only what is needed is made when it is needed.')
+    failing_embeddings(api, [])
+    # Exercise the real generate_structured path: its models lookup raises
+    # AttributeError and attaches a model marker despite no provider request.
+    api.monkeypatch.setattr(api.main, 'client', object())
+    result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
+    assert not result['grounded'] and result['refusal_reason'] == 'generation_error'
+    assert result['answer_method'] is None and result['service_error'] == 'provider_error'

@@ -1,7 +1,7 @@
 """Structured evidence-first generation and strict reference/quote validation."""
 import json
 import re
-from retrieval import normalise, question_context, tokens
+from retrieval import TOPIC_PATTERNS, normalise, question_context, tokens
 
 ANSWER_SCHEMA = {
     'type': 'object',
@@ -27,6 +27,62 @@ def support_examples(question, passages):
         for position, quote in enumerate(candidates):
             examples.append({'source_id': f'S{index + 1}', 'quote_id': f'S{index + 1}-Q{position + 1}', 'quote': quote})
     return examples
+
+
+EXCERPT_TOPICS = {
+    'Just-in-Time': (r'(?:jit|just[\s\-‐-―]+in[\s\-‐-―]+time)', r'\b(?:needed|synchroniz\w*|replenish\w*|customer demand|inventory)\b'),
+    'jidoka': (r'jidoka', r'\b(?:abnormal\w*|stop\w*|judg\w*|automation|detect\w*)\b'),
+    'Toyota Production System': (r'(?:tps|toyota production system)', r'\b(?:pillars?|waste|lead time|jidoka|just[\s-]+in[\s-]+time)\b'),
+    'kaizen': (r'kaizen', r'\b(?:continuous improvement|incremental improvement|daily process|improves?|improving)\b'),
+    'personal protective equipment': (r'(?:ppe|personal protective equipment)', r'\b(?:protect(?:s|ed|ing)?|hazards?|risks?)\b'),
+}
+
+
+def excerpt_topic(question, history=None):
+    """Recognize only basic concepts and narrow follow-ups, never site instructions."""
+    body = normalise(question).casefold().strip(' .?!')
+    followup = re.fullmatch(r'(?:more|tell me more|explain again|why does (?:it|that|this) help|how does (?:it|that|this) work|what does (?:it|that|this) mean)', body)
+    if followup:
+        previous = [item if isinstance(item, str) else item.get('question', '')
+                    for item in (history or []) if isinstance(item, (str, dict))][-6:]
+        return excerpt_topic(previous[-1], previous[:-1]) if previous else None
+    if re.search(r'\d|\b(?:our|my|site|factory|plant|settings?|configure|exact|maximum|minimum|pressure|temperature|rpm|wear|lockout|steps|procedure|emergency)\b', body):
+        return None
+    body = re.sub(r'^(?:please\s+)?(?:what is|what are|explain|describe|tell me about|meaning of|definition of)\s+', '', body)
+    for topic, (pattern, _) in EXCERPT_TOPICS.items():
+        if re.fullmatch(pattern + r'(?:\s+(?:production|manufacturing|concept))?', body, re.I):
+            return topic
+    for pattern, topic in TOPIC_PATTERNS:
+        if topic in EXCERPT_TOPICS and re.fullmatch(pattern, body, re.I):
+            return topic
+    return None
+
+
+def source_excerpt_answer(question, passages, history=None, lookup_question=None):
+    """Recover a literal concept quotation after provider failure, not a generated claim."""
+    topic = excerpt_topic(question, history)
+    if topic is None:
+        return None
+    if lookup_question is None:
+        lookup_question, _ = question_context(question, [{'question': item} for item in (history or []) if isinstance(item, str)])
+    concept, explanation = EXCERPT_TOPICS[topic]
+    selected = []
+    for option in support_examples(lookup_question, passages):
+        quote = option['quote']
+        if (len(quote) >= 40 and re.search(r'\b' + concept + r'\b', quote, re.I) and re.search(explanation, quote, re.I)
+                and not re.search(r'\d|\b(?:must|shall|required|lockout|rpm|pressure|temperature)\b', quote, re.I)):
+            selected.append(option)
+            if len(selected) == 2:
+                break
+    if not selected:
+        return None
+    answer = 'Source excerpt:\n\n' + '\n\n'.join('“' + item['quote'] + '” [' + item['source_id'] + ']' for item in selected)
+    raw = json.dumps({'supported': True, 'answer': answer, 'supports': [{**item, 'quote': ''} for item in selected], 'missing_information': ''})
+    try:
+        decision = validate_answer(raw, passages, lookup_question)
+    except (ValueError, TypeError):
+        return None
+    return decision if decision['supported'] else None
 
 
 def answer_prompt(question, passages, company=None, history=None, department=None, lookup_question=None):
