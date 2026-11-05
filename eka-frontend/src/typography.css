@@ -1,4 +1,12 @@
 /* Serif reading surfaces and quiet sans-serif controls, using local fonts. */
+:root {
+  --type-body: 16px;
+  --type-control: 15px;
+  --type-label: 14px;
+  --type-secondary: 13px;
+  --type-card-title: 18px;
+  --type-reading: 18px;
+}
 h1, h2, h3, h4 {
   font-family: var(--font-prose);
   font-weight: 400;
@@ -98,4 +106,164 @@ button, input, textarea, select, summary, label, .badge, .eyebrow,
   .kaizen-report :is(.field-help, .field-help p) { font-size: 12px; }
   .kaizen-report .eyebrow { font-size: 11px; }
   .kaizen-chart .data-table td { font-size: 13px; }
+}
+
+/* Explicit overrides keep fixed legacy sizes readable at normal browser zoom. */
+body { font-size: var(--type-body); }
+
+.app-shell :is(.button, .new-chat-button, .nav-item, .recent-chat) {
+  font-size: var(--type-control);
+  line-height: 1.45;
+}
+.app-shell :is(.button, .new-chat-button, .nav-item) { min-height: 44px; }
+.app-shell .text-button { font-size: var(--type-label); line-height: 1.5; }
+.app-shell :is(input, select, textarea) { font-size: var(--type-body); }
+.app-shell .field > span, .app-shell .department-checks :is(legend, label) {
+  font-size: var(--type-label);
+  line-height: 1.5;
+}
+.app-shell .source-tabs button, .app-shell .pdf-upload-box input::file-selector-button {
+  font-size: var(--type-label);
+}
+
+.app-shell .sidebar-content .brand strong { font-size: 20px; }
+.app-shell .sidebar-content .brand .sidebar-label > span {
+  font-size: var(--type-secondary);
+  line-height: 1.4;
+  max-width: 170px;
+}
+.app-shell .sidebar-content .workspace-disclosure summary,
+.app-shell .sidebar-content .workspace-links .nav-item,
+.app-shell .sidebar-content .recent-chat { font-size: var(--type-control); }
+.app-shell .sidebar-content :is(.recent-heading, .recent-heading button,
+    .recent-empty, .sidebar-footnote, .nav-label, .scope-note p,
+    .new-chat-button kbd, .workspace-card strong, .workspace-card .sidebar-label > span) {
+  font-size: var(--type-secondary);
+  line-height: 1.5;
+}
+.app-shell .sidebar-content .recent-chat { min-height: 40px; }
+.app-shell .sidebar-content .identity-note strong { font-size: var(--type-label); }
+.app-shell .sidebar-content .identity-note .sidebar-label > span {
+  font-size: var(--type-secondary);
+  line-height: 1.4;
+}
+.app-shell .sidebar-content .identity-note { min-height: 64px; }
+
+.app-shell .chat-header-title h1 { font-size: 18px; }
+.app-shell :is(.chat-header-subtitle, .connection-pill, .breadcrumb,
+    .page-footer, .toast) { font-size: var(--type-secondary); line-height: 1.5; }
+.app-shell .page-footer { flex-wrap: wrap; }
+.app-shell .page-footer > span { min-width: 0; }
+.app-shell .theme-button { min-width: 32px; min-height: 32px; }
+
+.app-shell .chat-first-layout .ask-welcome h2 { font-size: clamp(44px, 3vw, 52px); }
+.app-shell .chat-first-layout .welcome-description { font-size: 18px; line-height: 1.6; }
+.app-shell .chat-first-layout .welcome-eyebrow { font-size: var(--type-label); letter-spacing: .1em; }
+.app-shell .chat-first-layout .composer-textarea { font-size: 17px; line-height: 1.6; }
+.app-shell .chat-first-layout .composer-bottom { flex-wrap: wrap; row-gap: 8px; }
+.app-shell .chat-first-layout .composer-tools { flex-wrap: wrap; gap: 8px; }
+.app-shell .chat-first-layout :is(.chat-company-picker, .chat-company-picker select,
+    .composer-source-label) { font-size: var(--type-label); }
+.app-shell .chat-first-layout :is(.composer-hint, .composer-count,
+    .public-reference-note, .ask-disclaimer, .chat-api-note) {
+  font-size: var(--type-secondary);
+  line-height: 1.6;
+}
+.app-shell .chat-first-layout .ask-disclaimer { max-width: 720px; align-items: flex-start; }
+.app-shell .chat-first-layout .prompt-content strong { font-size: 16px; line-height: 1.4; }
+.app-shell .chat-first-layout .prompt-content > span { font-size: 15px; line-height: 1.5; }
+.app-shell .chat-first-layout .prompt-card { min-height: 112px; }
+.app-shell .chat-first-layout .message-assistant .message-body { font-size: var(--type-reading); }
+.app-shell .chat-first-layout .message-assistant .message-body h4 { font-size: 20px; }
+.app-shell .chat-first-layout .message-user .message-body { font-size: var(--type-body); }
+.app-shell .chat-first-layout .message-author { font-size: var(--type-control); }
+.app-shell .chat-first-layout :is(.message-time, .message-duration,
+    .assistant-label, .evidence-status, .evidence-scope, .answer-technical,
+    .answer-next-step p, .loading-copy p, .followup-section > p) {
+  font-size: var(--type-secondary);
+  line-height: 1.6;
+}
+.app-shell .chat-first-layout :is(.answer-next-step .text-button,
+    .answer-technical summary, .view-sources-button, .followup-button,
+    .loading-copy strong) { font-size: var(--type-label); line-height: 1.5; }
+.app-shell .chat-first-layout .followup-button { min-height: 40px; }
+.app-shell .chat-first-layout .answer-actions .chat-action-icon { width: 40px; height: 40px; }
+.app-shell .citation-link { font-size: var(--type-secondary); }
+
+.app-shell .main-content :is(.eyebrow, .field-help, .field-help p,
+    .field-error, .field-error p, .history-meta, .history-origin,
+    .history-private-note, .catalogue-origin, .catalogue-card-bottom,
+    .catalogue-file-detail, .catalogue-file-detail p, .metric-note,
+    .source-submit .muted, .health-origin, .scope-source-note,
+    .knowledge-scope, .admin-notice, .grounding-legend, .model-panel span) {
+  font-size: var(--type-secondary);
+  line-height: 1.6;
+}
+.app-shell .main-content :is(.badge, .definition-list, .toolbar > .muted,
+    .metric-label, .catalogue-company, .requirement-number, .data-table th) {
+  font-size: var(--type-label);
+  line-height: 1.5;
+}
+.app-shell .main-content :is(.history-preview, .department-source-preview,
+    .source-detail-content p, .requirement-list p, .library-explanation > p,
+    .settings-aside > .muted, .view-stack > section > .muted,
+    .section-heading .muted, .empty-state-description, .data-table td) {
+  font-size: 15px;
+  line-height: 1.7;
+}
+.app-shell .main-content :is(.history-title h3, .catalogue-card h4,
+    .requirement-list strong, .source-card-heading h4) {
+  font-size: var(--type-card-title);
+  line-height: 1.45;
+}
+.app-shell .main-content .note { font-size: 15px; }
+.app-shell .main-content .saved-api code,
+.app-shell .main-content .tested-api code,
+.app-shell .main-content .health-origin code { font-size: var(--type-secondary); }
+
+.app-shell .chat-evidence-dialog { overflow-y: auto; }
+.app-shell .chat-evidence-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+.app-shell .chat-evidence-dialog .source-panel-body { max-height: none; overflow: visible; }
+.app-shell .chat-evidence-dialog .source-panel-header { font-size: var(--type-control); }
+.app-shell .chat-evidence-dialog .source-card-heading h4 { font-size: var(--type-card-title); }
+.app-shell .chat-evidence-dialog :is(.source-panel-note, .source-panel-footer,
+    .source-meta, .source-meta dd, .source-origin, .source-page,
+    .source-number, .source-origin-link, .source-card-actions button,
+    .source-excerpt .eyebrow, .chat-evidence-heading .eyebrow) {
+  font-size: var(--type-secondary);
+  line-height: 1.6;
+}
+.app-shell .chat-evidence-dialog .source-excerpt p { font-size: 17px; line-height: 1.75; }
+
+.app-shell .kaizen-report :is(p, li, blockquote, td) { font-size: 17px; }
+.app-shell .kaizen-report .kaizen-summary-text { font-size: 19px; }
+.app-shell .kaizen-report .kaizen-evidence-list blockquote { font-size: 17px; }
+.app-shell .kaizen-report :is(.field-help, .field-help p, .eyebrow),
+.app-shell .kaizen-chart .field-help { font-size: var(--type-secondary); line-height: 1.6; }
+.app-shell .kaizen-chart :is(.comparison-bar-row, .data-table td) { font-size: var(--type-label); }
+.app-shell .kaizen-chart .comparison-bar-row { grid-template-columns: minmax(100px,180px) minmax(80px,1fr) minmax(90px,140px); }
+
+@media (max-width: 600px) {
+  .app-shell .chat-header-title h1 { font-size: 16px; }
+  .app-shell .chat-first-layout .welcome-description { font-size: 17px; }
+  .app-shell .chat-first-layout .composer-textarea { font-size: 16px; }
+  .app-shell .chat-first-layout .message-assistant .message-body { font-size: 17px; }
+  .app-shell .chat-first-layout .message-assistant .message-body h4 { font-size: 19px; }
+  .app-shell .chat-first-layout .prompt-card { min-height: 122px; }
+  .app-shell .chat-first-layout .prompt-content > span { font-size: 14px; }
+  .app-shell .chat-first-layout .composer-tools { gap: 5px; }
+  .app-shell .chat-first-layout .chat-company-picker select { max-width: 145px; }
+  .app-shell .chat-first-layout .ask-disclaimer { max-width: 100%; }
+  .app-shell .chat-evidence-dialog .source-excerpt p { font-size: 16px; }
+  .app-shell .kaizen-report :is(p, li, blockquote, td) { font-size: 16px; }
+  .app-shell .kaizen-report .kaizen-summary-text { font-size: 18px; }
+  .app-shell .kaizen-report .kaizen-evidence-list blockquote { font-size: 16px; }
+  .app-shell .kaizen-report :is(.field-help, .field-help p, .eyebrow) { font-size: var(--type-secondary); }
+  .app-shell .kaizen-chart .comparison-bar-row { grid-template-columns: minmax(70px,1fr) minmax(45px,1fr) minmax(80px,1fr); gap: 8px; }
+  .app-shell .kaizen-chart .data-table td { font-size: var(--type-label); }
 }
