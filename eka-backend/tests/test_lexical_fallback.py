@@ -1,5 +1,6 @@
 """Offline provider outages never fabricate vectors or widen source access."""
 import json
+import pytest
 from types import SimpleNamespace
 from test_admin import api, password_hash, add_text
 from test_access_context import configure_readers
@@ -134,16 +135,69 @@ def test_provider_failure_recovers_basic_topic_with_literal_evidence_and_no_mode
     assert not refused['grounded'] and refused['answer_method'] is None
 
 
-def test_bad_model_quote_still_refuses_without_provider_excerpt_recovery(api):
-    register(api, 'production.txt', 'Just-in-Time synchronizes production so only what is needed is made when it is needed.')
+def test_bad_model_quote_is_rejected_then_discarded_from_separate_basic_excerpt_recovery(api):
+    text = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    register(api, 'production.txt', text)
     failing_embeddings(api, [])
+    poisoned = {'supported': True, 'answer': 'POISONED-GENERATED-CONTENT [S1]',
+                'supports': [{'source_id': 'S1', 'quote_id': '', 'quote': 'Invented source quotation that never occurred.'}], 'missing_information': ''}
+    with pytest.raises(api.main.AnswerIntegrityError) as rejected:
+        api.main.validate_answer(json.dumps(poisoned), [{'text': text}])
+    assert rejected.value.reason == 'quote_mismatch'
     def invalid_answer(*args, **kwargs):
-        return SimpleNamespace(text=json.dumps({'supported': True, 'answer': 'Just-in-Time manages production. [S1]',
-            'supports': [{'source_id': 'S1', 'quote_id': '', 'quote': 'Invented source quotation that never occurred.'}], 'missing_information': ''})), 'offline-fixture-model'
+        return SimpleNamespace(text=json.dumps(poisoned)), 'offline-fixture-model'
     api.monkeypatch.setattr(api.main, 'generate_structured', invalid_answer)
     result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
-    assert not result['grounded'] and result['refusal_reason'] == 'invalid_evidence'
-    assert result['answer_method'] is None and result['validation_error'] == 'quote_mismatch'
+    assert result['grounded'] and result['answer_method'] == 'source_excerpt'
+    assert result['validation_error'] is None and result['recovery_reason'] == 'quote_mismatch'
+    assert result['model_used'] is None and 'POISONED-GENERATED-CONTENT' not in result['answer']
+    assert result['answer'] == 'Source excerpt:\n\n“' + text + '” [S1]'
+
+
+@pytest.mark.parametrize('marker,reason', [('[S999]', 'unknown_source_reference'), ('[S1, page 1]', 'malformed_source_reference')])
+def test_poisoned_model_ids_remain_invalid_and_never_enter_recovered_basic_reply(api, marker, reason):
+    text = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    register(api, 'production.txt', text)
+    failing_embeddings(api, [])
+    poisoned = {'supported': True, 'answer': 'POISONED-GENERATED-CONTENT ' + marker,
+                'supports': [{'source_id': 'S1', 'quote': text}], 'missing_information': ''}
+    with pytest.raises(api.main.AnswerIntegrityError) as rejected:
+        api.main.validate_answer(json.dumps(poisoned), [{'text': text}])
+    assert rejected.value.reason == reason
+    api.monkeypatch.setattr(api.main, 'generate_structured', lambda *a, **k: (SimpleNamespace(text=json.dumps(poisoned)), 'offline-model'))
+    result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
+    assert result['grounded'] and result['answer_method'] == 'source_excerpt'
+    assert result['recovery_reason'] == reason and result['validation_error'] is None
+    assert result['model_used'] is None and result['answer'] == 'Source excerpt:\n\n“' + text + '” [S1]'
+    assert 'POISONED-GENERATED-CONTENT' not in result['answer']
+
+
+def test_unsupported_basic_definition_can_quote_real_evidence_but_site_requests_still_refuse(api):
+    text = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    register(api, 'production.txt', text)
+    failing_embeddings(api, [])
+    unsupported = {'supported': False, 'answer': 'POISONED-UNSUPPORTED-TEXT', 'supports': [], 'missing_information': 'Missing information'}
+    api.monkeypatch.setattr(api.main, 'generate_structured', lambda *a, **k: (SimpleNamespace(text=json.dumps(unsupported)), 'offline-model'))
+    result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
+    assert result['grounded'] and result['recovery_reason'] == 'insufficient_evidence'
+    assert result['answer_method'] == 'source_excerpt' and result['model_used'] is None
+    assert 'POISONED-UNSUPPORTED-TEXT' not in result['answer']
+    for question in ['What JIT settings are required in our factory?', 'How many parts does JIT need?']:
+        refused = api.client.post('/api/chat', json={'question': question}).json()
+        assert not refused['grounded'] and refused['refusal_reason'] == 'insufficient_evidence'
+        assert refused['answer_method'] is None and refused['recovery_reason'] is None
+
+
+def test_private_only_topic_never_reaches_generation_or_excerpt_recovery(api):
+    register(api, 'private.txt', 'Just-in-Time synchronizes production using PRIVATE-FINANCE-CONTENT.', 'finance', 'private')
+    failing_embeddings(api, [])
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Private-only public request must stop before generation')
+    api.monkeypatch.setattr(api.main, 'generate_structured', forbidden)
+    result = api.client.post('/api/chat', json={'question': 'Just in time'}).json()
+    assert not result['grounded'] and result['sources'] == []
+    assert result['answer_method'] is None and result['recovery_reason'] is None
+    assert 'PRIVATE-FINANCE-CONTENT' not in result['answer']
 
 
 def test_real_generator_invalid_client_does_not_mask_a_local_programming_error(api):

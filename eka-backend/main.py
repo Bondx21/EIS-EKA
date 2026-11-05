@@ -121,6 +121,7 @@ class ChatResponse(BaseModel):
     validation_error: Optional[str] = None
     retrieval_mode: Optional[str] = None
     answer_method: Optional[str] = None
+    recovery_reason: Optional[str] = None
 
 class AdminLogin(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -617,6 +618,18 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         **{key: item.get(key) for key in ("title", "company", "source_url", "published_at", "corpus_type")})
         for hit in hits for item in [hit["chunk"]]]
     suggestions = source_questions(selected, company)
+
+    def literal_recovery(reason, service_error=None):
+        excerpt = source_excerpt_answer(req.question, selected, history, search_question)
+        if not excerpt:
+            return None
+        # Discard the generated body entirely. Only separately reconstructed,
+        # validated literal source text reaches this response.
+        return ChatResponse(answer=excerpt['answer'], grounded=True, sources=sources,
+            suggested_questions=suggestions, scope=company, department_scope=department,
+            retrieval_mode=mode, answer_method='source_excerpt', model_used=None,
+            recovery_reason=reason, service_error=service_error)
+
     try:
         result, model_used = generate_structured(require_client(), answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
     except Exception as error:
@@ -624,20 +637,24 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         local_error = isinstance(error, (TypeError, ValueError, AttributeError, KeyError))
         attempted = failure != 'provider_error' or (not local_error and (
             bool(getattr(error, '_eka_model_used', None)) or isinstance(error, TimeoutError)))
-        excerpt = source_excerpt_answer(req.question, selected, history, search_question) if attempted else None
-        if excerpt:
-            return ChatResponse(answer=excerpt['answer'], grounded=True, sources=sources,
-                suggested_questions=suggestions, scope=company, department_scope=department,
-                retrieval_mode=mode, answer_method='source_excerpt', model_used=None, service_error=failure)
+        recovered = literal_recovery(failure, failure) if attempted else None
+        if recovered:
+            return recovered
         return refusal("generation_error", sources, suggestions, company, department, failure, retrieval_mode=mode)
     try:
         decision = validate_answer(result.text or "", selected, search_question)
     except (ValueError, TypeError) as error:
         reason = error.reason if isinstance(error, AnswerIntegrityError) else 'invalid_answer_json'
         print(json.dumps({'operation': 'answer_validation', 'reason': reason}))
+        recovered = literal_recovery(reason)
+        if recovered:
+            return recovered
         return refusal("invalid_evidence", sources, suggestions, company, department,
                        validation_error=reason, model_used=model_used, retrieval_mode=mode)
     if not decision["supported"]:
+        recovered = literal_recovery(decision['reason'])
+        if recovered:
+            return recovered
         return refusal("insufficient_evidence", sources, suggestions, company, department, retrieval_mode=mode)
     return ChatResponse(answer=decision["answer"], grounded=True, sources=sources,
                         suggested_questions=suggestions, scope=company, department_scope=department, model_used=model_used, retrieval_mode=mode, answer_method='model')
