@@ -41,6 +41,69 @@ def test_actual_company_and_comparator_industry_quotes_and_case_are_required():
     assert result['grounded'] and result['competitors'][0]['name'] == 'Ford Motor Company'
     assert result['case_studies'][0]['organization'] == 'NUMMI' and result['charts'] == []
     assert 'Wikipedia' in ' '.join(result['limitations'])
+    assert result['validation_rejections'] == {}
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('missing_ids', 'missing_evidence_ids'),
+    ('unknown_id', 'unknown_evidence_id'),
+    ('wrong_support_id', 'invalid_support_id'),
+    ('short_quote', 'invalid_support_length'),
+    ('changed_quote', 'quote_mismatch'),
+    ('missing_quote', 'missing_supports'),
+    ('empty_horizon', 'empty_fields'),
+    ('unsupported_number', 'unsupported_numeric_claim'),
+    ('unsupported_rank', 'unsupported_rank_claim'),
+])
+def test_invalid_proposals_are_withheld_with_content_free_diagnostics(change, reason):
+    value = payload()
+    proposal = value['improvements'][0]
+    if change == 'missing_ids':
+        proposal['evidence_ids'] = []
+    elif change == 'unknown_id':
+        proposal['evidence_ids'] = ['UNKNOWN-PRIVATE-IDENTIFIER']
+    elif change == 'wrong_support_id':
+        proposal['supports'][0]['id'] = 'PRIVATE-WRONG-ID'
+    elif change == 'short_quote':
+        proposal['supports'][0]['quote'] = 'short'
+    elif change == 'changed_quote':
+        proposal['supports'][0]['quote'] = 'PRIVATE-REJECTED-CONTENT that is absent from every source.'
+    elif change == 'missing_quote':
+        proposal['supports'] = []
+    elif change == 'empty_horizon':
+        proposal['horizon'] = ''
+    elif change == 'unsupported_number':
+        proposal['rationale'] = 'The cited process reduced defects by 87 percent.'
+    else:
+        proposal['rationale'] = 'Toyota is an industry leader.'
+    result = validate_analysis(json.dumps(value), context(), evidence())
+    assert result['improvements'] == []
+    assert result['validation_rejections'] == {reason: 1}
+    assert 'PRIVATE-' not in json.dumps(result['validation_rejections'])
+
+
+def test_peer_gate_failure_is_distinguished_from_a_literal_quote_failure():
+    value = payload()
+    value['competitors'][0]['evidence_ids'] = ['W2']
+    value['competitors'][0]['supports'] = [{'id': 'W2', 'quote': PEER}]
+    result = validate_analysis(json.dumps(value), context(), evidence())
+    assert result['competitors'] == []
+    assert result['validation_rejections']['peer_mismatch'] == 1
+    assert 'quote_mismatch' not in result['validation_rejections']
+
+
+def test_validation_logging_contains_codes_and_counts_only(monkeypatch, capsys):
+    value = payload()
+    value['improvements'][0]['supports'][0]['quote'] = 'PRIVATE-REJECTED-CONTENT that is absent from every source.'
+    monkeypatch.setattr(wiki_research, 'research_wikimedia', lambda *a, **k: {
+        'company_identity_verified': True, 'research_sources': evidence(), 'limits': []})
+    monkeypatch.setattr('kaizen._generation_config', lambda *a: {'tools': []})
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **k: SimpleNamespace(text=json.dumps(value))))
+    result = run_kaizen(client, sources(), chunks(), 'Toyota Motor Corporation',
+                        'PRIVATE-REQUEST-CONTENT', research_mode='wikimedia')
+    assert result['validation_rejections'] == {'quote_mismatch': 1}
+    assert json.loads(capsys.readouterr().out) == {
+        'operation': 'kaizen_validation', 'rejections': {'quote_mismatch': 1}}
 
 
 @pytest.mark.parametrize('change', ['different_industry', 'missing_company_support', 'generic_case'])
@@ -78,6 +141,7 @@ def test_wikimedia_mode_runs_one_remaining_no_tools_analysis_with_authorized_con
     assert calls[-1][1]['config'].tools is None
     assert calls[-1][1]['config'].http_options.timeout <= 45000
     assert calls[-1][1]['config'].http_options.retry_options.attempts == 1
+    assert calls[-1][1]['config'].temperature == 0.2
     assert 'PRIVATE-FIXTURE-SECRET' in calls[-1][1]['contents']
 
 

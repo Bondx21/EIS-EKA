@@ -1,4 +1,4 @@
-"""Optional keyless Wikipedia research; no Kaizen/API integration is enabled.
+"""Optional Wikimedia evidence retrieval for the Kaizen research flow.
 
 One no-tools model call proposes title hints from explicitly public context.
 Only actual fixed-host Wikimedia responses become research evidence. The caller
@@ -236,6 +236,12 @@ def _proposal_prompt(public):
 a public manufacturing Kaizen review: the selected company, its industry,
 possible product/industry comparators, and documented improvement cases or
 methods. Return only {"titles":[{"title":"title","entity_role":"comparator"}]}.
+The six-title budget includes the selected company. Prioritize two specific
+comparator companies with overlapping products or industry, then one named
+organization or site with a documented improvement implementation if known.
+Use remaining slots for an industry or method article. A generic technique or
+the selected company's production-system article does not fill the implemented
+organization case slot. Omit names you do not know rather than invent them.
 Roles are company, industry, comparator, case_study, or method and describe
 lookup intent only; they do not establish factual eligibility. Titles are unverified lookup hints,
 never factual research. Do not produce claims, figures, scores, rankings, URLs,
@@ -437,7 +443,7 @@ def research_wikimedia(client, context, model=DEFAULT_MODEL, deadline=None, tran
         "research_status": "unavailable", "service_error": None, "limits": [
             "Wikipedia is tertiary public reference evidence, not a verified current operating/financial baseline.",
             "Article names proposed by the model are lookup hints only. Comparators and cases still require checked supporting excerpts.",
-            "No external article references were fetched. Retain revision links, source dates and Creative Commons attribution/license metadata."]}
+            "Sources cited by Wikipedia articles were not independently fetched. Retain article revision links, source dates and Creative Commons attribution/license metadata."]}
     try:
         public = _public_context(context)
         result["company"] = public["public_company_identity"]
