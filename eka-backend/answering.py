@@ -1,4 +1,5 @@
 """Structured evidence-first generation and strict reference/quote validation."""
+import copy
 import json
 import re
 from retrieval import TOPIC_PATTERNS, normalise, question_context, tokens
@@ -28,6 +29,15 @@ def support_examples(question, passages):
         for position, quote in enumerate(candidates):
             examples.append({'source_id': f'S{index + 1}', 'quote_id': f'S{index + 1}-Q{position + 1}', 'quote': quote})
     return examples
+
+
+def answer_schema(question, passages):
+    """Bind generated support identifiers to this request's real evidence only."""
+    schema = copy.deepcopy(ANSWER_SCHEMA)
+    properties = schema['properties']['supports']['items']['properties']
+    properties['source_id']['enum'] = [f'S{index + 1}' for index in range(len(passages))]
+    properties['quote_id']['enum'] = [''] + [item['quote_id'] for item in support_examples(question, passages)]
+    return schema
 
 
 EXCERPT_TOPICS = {

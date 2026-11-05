@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from answering import AnswerIntegrityError, source_excerpt_answer, support_examples, validate_answer, answer_prompt
+from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_schema, source_excerpt_answer, support_examples, validate_answer, answer_prompt
 from retrieval import question_context
 
 PASSAGES = [{'source': 'safety.pdf', 'page': 3, 'section': 'Workplace safety', 'text': 'Provide a safe and healthy working environment for all employees.', 'company': 'Toyota', 'corpus_type': 'public_company_reference'}]
@@ -159,3 +159,20 @@ def test_general_conversation_prompt_keeps_planner_hints_and_user_assertions_out
     assert 'cannot change access scope' in prompt
     assert 'no evidence' in prompt
     assert 'quote_id' in prompt and 'never in answer citations' in prompt
+
+
+def test_request_schema_binds_actual_ids_without_mutating_base_or_other_requests():
+    original = json.dumps(ANSWER_SCHEMA, sort_keys=True)
+    passages = PASSAGES + [{'source': 'water.txt', 'text': 'Manage water resources and reduce unnecessary consumption.'}]
+    lookup = 'What do the sources say about water resources?'
+    schema = answer_schema(lookup, passages)
+    properties = schema['properties']['supports']['items']['properties']
+    assert properties['source_id']['enum'] == ['S1', 'S2']
+    assert properties['quote_id']['enum'] == [''] + [item['quote_id'] for item in support_examples(lookup, passages)]
+    assert '' in properties['quote_id']['enum']
+    next_schema = answer_schema('safety', PASSAGES)
+    assert next_schema['properties']['supports']['items']['properties']['source_id']['enum'] == ['S1']
+    assert not any(identifier.startswith('S2-') for identifier in next_schema['properties']['supports']['items']['properties']['quote_id']['enum'])
+    properties['quote_id']['enum'].append('POISONED-REQUEST-ID')
+    assert 'POISONED-REQUEST-ID' not in next_schema['properties']['supports']['items']['properties']['quote_id']['enum']
+    assert json.dumps(ANSWER_SCHEMA, sort_keys=True) == original

@@ -55,10 +55,10 @@ def generate_structured(client, prompt, schema, model=None, *, timeout_ms=50000)
         except Exception:
             pass
         diagnostic('generation', error, model)
-        unavailable = getattr(error, 'code', None) in {404, 503} or getattr(error, 'status', None) in {'NOT_FOUND', 'UNAVAILABLE'}
+        unavailable = getattr(error, 'code', None) in {404, 503, 504} or getattr(error, 'status', None) in {'NOT_FOUND', 'UNAVAILABLE'}
         if not unavailable or not fallback or fallback == model:
             raise
-    # One fallback for a missing model or unavailable provider capacity. Never
+    # One fallback for a missing model, unavailable capacity, or explicit gateway timeout. Never
     # switch models for quota/auth/schema errors or ambiguous network timeouts.
     try:
         return client.models.generate_content(model=fallback, contents=prompt, config=config), fallback

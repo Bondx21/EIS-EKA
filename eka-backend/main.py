@@ -26,7 +26,7 @@ from google.genai import types
 from admin_security import AdminAuth, ReaderAuth, SourceBodyGuard, AdminNoStore
 from knowledge_store import KnowledgeStore, SourceRecord, DuplicateSourceError
 from retrieval import normalise, split_passages, hybrid_rank, lexical_rank, source_questions, question_context
-from answering import ANSWER_SCHEMA, AnswerIntegrityError, answer_prompt, source_excerpt_answer, validate_answer
+from answering import AnswerIntegrityError, answer_prompt, answer_schema, source_excerpt_answer, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
 from conversation import conversation_turn, plan_conversation
@@ -699,7 +699,7 @@ def chat(req: ChatRequest, principal=Depends(require_knowledge_access)):
         if remaining_ms < 2000:
             raise TimeoutError('Chat request budget exhausted')
         result, model_used = generate_structured(bounded_client(require_client(), min(45000, remaining_ms // 2)),
-            answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), ANSWER_SCHEMA, GENERATION_MODEL)
+            answer_prompt(req.question, selected, company, history, department, lookup_question=search_question), answer_schema(search_question, selected), GENERATION_MODEL)
     except Exception as error:
         failure = diagnostic('generation_failed', error, GENERATION_MODEL)
         local_error = isinstance(error, (TypeError, ValueError, AttributeError, KeyError))

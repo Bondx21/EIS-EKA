@@ -10,7 +10,7 @@ class ProviderFailure(Exception):
         super().__init__('private-provider-body-that-must-not-be-logged')
 
 
-@pytest.mark.parametrize('code', [404, 503])
+@pytest.mark.parametrize('code', [404, 503, 504])
 def test_fallback_only_when_model_or_provider_capacity_is_unavailable(monkeypatch, code):
     monkeypatch.setenv('GEMINI_FALLBACK_MODEL', 'gemini-3.1-flash-lite')
     called = []
@@ -26,7 +26,7 @@ def test_fallback_only_when_model_or_provider_capacity_is_unavailable(monkeypatc
     assert called[0]['config'].http_options.retry_options.attempts == 1
 
 
-@pytest.mark.parametrize('code,reason', [(400, 'provider_request_invalid'), (403, 'provider_access_denied'), (429, 'quota_exhausted'), (500, 'provider_unavailable'), (504, 'provider_unavailable')])
+@pytest.mark.parametrize('code,reason', [(400, 'provider_request_invalid'), (403, 'provider_access_denied'), (429, 'quota_exhausted'), (500, 'provider_unavailable')])
 def test_provider_failures_do_not_switch_models_or_leak_bodies(code, reason, capsys):
     called = []
     def generate(**kwargs):
