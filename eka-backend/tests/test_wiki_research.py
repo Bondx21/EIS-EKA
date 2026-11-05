@@ -151,9 +151,39 @@ class ResearchTests(unittest.TestCase):
 
     def test_only_selected_company_canonical_page_receives_company_role(self):
         client = FakeClient(proposal([{"title": "Ford Motor Company", "entity_role": "company"}]))
-        result, _, _ = self.run_research(client, FakeTransport([metadata(), article(), article("Ford Motor Company", 2, 102, FORD_TEXT)]))
-        self.assertEqual([item["entity_role"] for item in result["research_sources"]], ["company", "reference"])
+        result, _, transport = self.run_research(client, FakeTransport([metadata(), article()]))
+        self.assertEqual([item["entity_role"] for item in result["research_sources"]], ["company"])
         self.assertEqual([item["canonical_title"] for item in result["research_sources"] if item["entity_role"] == "company"], ["Toyota"])
+        self.assertEqual(parse_qs(urlsplit(transport.calls[0]["url"]).query)["titles"], ["Toyota Motor Corporation"])
+
+    def test_company_alias_does_not_consume_the_last_implemented_case_slot(self):
+        # A bounded legacy six-item reply includes an unnecessary company alias.
+        # The five additional articles must all survive the six-article cap.
+        proposed = [{"title": "Toyota", "entity_role": "company"},
+                    {"title": "Ford Motor Company", "entity_role": "comparator"},
+                    {"title": "Honda", "entity_role": "comparator"},
+                    {"title": "Automotive industry", "entity_role": "industry"},
+                    {"title": "Kaizen", "entity_role": "method"},
+                    {"title": "NUMMI", "entity_role": "case_study"}]
+        additional = proposed[1:]
+        pages = [metadata()["query"]["pages"][0]] + [
+            {"pageid": index + 2, "ns": 0, "title": item["title"], "contentmodel": "wikitext", "lastrevid": index + 102}
+            for index, item in enumerate(additional)]
+        texts = [FORD_TEXT, 'Honda is an automotive manufacturing company producing cars and trucks.',
+                 'The automotive industry involves manufacturing motor vehicles and components.',
+                 'Kaizen describes a continuous improvement method used in manufacturing processes.', CASE_TEXT]
+        replies = [metadata(extra=pages), article()] + [
+            article(page["title"], page["pageid"], page["lastrevid"], text)
+            for page, text in zip(pages[1:], texts)]
+        result, client, transport = self.run_research(FakeClient(proposal(proposed)), FakeTransport(replies))
+        requested = parse_qs(urlsplit(transport.calls[0]["url"]).query)["titles"][0].split("|")
+        self.assertEqual(requested, ['Toyota Motor Corporation'] + [item['title'] for item in additional])
+        self.assertEqual(len(requested), 6)
+        self.assertEqual(len(result["research_sources"]), 6)
+        self.assertEqual(result["research_sources"][-1]["canonical_title"], "NUMMI")
+        self.assertEqual(result["research_sources"][-1]["entity_role"], "case_study")
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(len(transport.calls), 7)
 
     def test_redirect_to_a_different_company_does_not_verify_selected_identity(self):
         data = metadata()
