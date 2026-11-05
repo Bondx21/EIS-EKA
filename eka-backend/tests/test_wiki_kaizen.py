@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 import pytest
 import wiki_research
-from kaizen import run_kaizen, validate_analysis
+from kaizen import _analysis_prompt, run_kaizen, validate_analysis
 from test_kaizen import context, sources, chunks, analysis, LOCAL_TEXT
 
 COMPANY = 'Toyota Motor Corporation is an automotive manufacturer producing motor vehicles.'
@@ -42,6 +42,50 @@ def test_actual_company_and_comparator_industry_quotes_and_case_are_required():
     assert result['case_studies'][0]['organization'] == 'NUMMI' and result['charts'] == []
     assert 'Wikipedia' in ' '.join(result['limitations'])
     assert result['validation_rejections'] == {}
+
+
+def test_actual_paired_citation_example_passes_the_existing_peer_gate():
+    entries = evidence()
+    # The overlap occurs beyond the previous single-example 180-character cut.
+    entries[0]['quote'] = 'Toyota Motor Corporation (' + 'official name context ' * 10 + ') is an automotive manufacturer producing motor vehicles.'
+    reference = json.loads(_analysis_prompt(context(), 'Compare documented approaches', entries).split('Reference JSON:\n', 1)[1])
+    example = reference['competitor_citation_example']
+    assert example['name'] == 'Ford Motor Company'
+    assert example['evidence_ids'] == ['W1', 'W2']
+    assert len(example['supports']) == 2
+    for support in example['supports']:
+        source = next(item for item in entries if item['id'] == support['id'])
+        assert support['quote'] in source['quote']
+        assert 16 <= len(support['quote']) <= 500
+        assert 'automotive' in support['quote']
+    value = payload()
+    value['competitors'] = [{**example, 'rationale': 'Both organizations manufacture motor vehicles.'}]
+    result = validate_analysis(json.dumps(value), context(), entries)
+    assert result['competitors'][0]['name'] == example['name']
+    assert result['validation_rejections'] == {}
+
+
+def test_disjoint_industry_articles_do_not_create_a_paired_citation_example():
+    entries = evidence()
+    entries[1]['quote'] = 'Ford Motor Company develops computer software.'
+    reference = json.loads(_analysis_prompt(context(), 'Compare approaches', entries).split('Reference JSON:\n', 1)[1])
+    assert reference['competitor_citation_example'] is None
+
+
+def test_case_uses_the_exact_organization_name_in_the_implementation_excerpt():
+    entries = evidence()
+    entries[2]['quote'] = 'Toyota trained workers in teamwork and production quality before reopening the NUMMI automobile plant.'
+    value = payload()
+    item = value['case_studies'][0]
+    item.update(organization='Toyota / NUMMI', summary='Toyota trained workers in teamwork at the NUMMI plant.',
+                supports=[{'id': 'W3', 'quote': entries[2]['quote']}])
+    invalid = validate_analysis(json.dumps(value), context(), entries)
+    assert invalid['case_studies'] == []
+    assert invalid['validation_rejections'] == {'case_mismatch': 1}
+    item['organization'] = 'Toyota'
+    valid = validate_analysis(json.dumps(value), context(), entries)
+    assert valid['case_studies'][0]['organization'] == 'Toyota'
+    assert valid['validation_rejections'] == {}
 
 
 @pytest.mark.parametrize('change,reason', [
