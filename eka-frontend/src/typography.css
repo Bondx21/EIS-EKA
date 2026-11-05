@@ -1,0 +1,101 @@
+/* Serif reading surfaces and quiet sans-serif controls, using local fonts. */
+h1, h2, h3, h4 {
+  font-family: var(--font-prose);
+  font-weight: 400;
+  letter-spacing: -.02em;
+}
+
+:is(.page-heading, .section-heading, .panel, .empty-state, .history-title,
+    .status-detail, .dialog-content, .chat-evidence-heading) :is(h1, h2, h3, h4) {
+  font-weight: 400;
+  letter-spacing: -.02em;
+}
+
+.chat-first-layout .ask-welcome h2 {
+  font-family: var(--font-prose);
+  font-weight: 400;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+
+.view-workspace .page-heading h1 { font-weight: 400; }
+
+.main-content :is(p, blockquote, li), .dialog-content > p {
+  font-family: var(--font-prose);
+}
+
+.chat-first-layout .message-assistant .message-body {
+  font-family: var(--font-prose);
+  font-size: 17px;
+  line-height: 1.75;
+  letter-spacing: .002em;
+}
+
+.chat-first-layout .message-assistant .message-body h4 {
+  font-family: var(--font-prose);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  line-height: 1.4;
+}
+
+.chat-first-layout .message-assistant .message-body strong {
+  font-weight: 700;
+}
+
+.kaizen-report :is(p, li, blockquote, td), .source-excerpt p {
+  font-family: var(--font-prose);
+  font-size: 16px;
+  line-height: 1.75;
+}
+
+.kaizen-report .kaizen-summary-text {
+  font-size: 18px;
+  line-height: 1.7;
+}
+
+.kaizen-report .kaizen-evidence-list blockquote { font-size: 16px; line-height: 1.75; }
+
+.main-content .note > div > strong, .improvement-measure > strong {
+  font-family: var(--font-prose);
+  font-weight: 700;
+}
+
+/* Interface text remains compact, including labels inside prose surfaces. */
+button, input, textarea, select, summary, label, .badge, .eyebrow,
+.breadcrumb, .chat-header-title h1, .brand, .message-author,
+.message-time, .message-duration, .answer-status, .answer-actions,
+.answer-technical, .history-meta, .history-origin, .source-meta,
+.source-origin, .source-page, .definition-list, .metric-value,
+.comparison-bar-row, .data-table th, .kaizen-chart .data-table td {
+  font-family: var(--font-ui);
+}
+
+.main-content :is(.eyebrow, .field-help, .field-error, .composer-hint,
+    .ask-disclaimer, .public-reference-note, .followup-section > p,
+    .catalogue-company, .catalogue-origin, .admin-notice, .kaizen-question-context),
+.main-content .field-help p, .main-content .field-error p,
+.kaizen-report :is(.field-help, .field-help p, .eyebrow),
+.chat-first-layout .message-user .message-body,
+.chat-first-layout .loading-copy p {
+  font-family: var(--font-ui);
+}
+
+.kaizen-report :is(.field-help, .field-help p) {
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.kaizen-report .eyebrow { font-size: 11px; }
+.kaizen-chart .data-table td { font-size: 13px; }
+
+@media (max-width: 600px) {
+  .chat-first-layout .message-assistant .message-body { font-size: 16px; }
+  .chat-first-layout .message-assistant .message-body h4 { font-size: 17px; }
+  .kaizen-report :is(p, li, blockquote, td), .source-excerpt p { font-size: 15px; }
+  .kaizen-report .kaizen-summary-text { font-size: 17px; }
+  .kaizen-report .kaizen-evidence-list blockquote { font-size: 15px; }
+  .kaizen-report :is(.field-help, .field-help p) { font-size: 12px; }
+  .kaizen-report .eyebrow { font-size: 11px; }
+  .kaizen-chart .data-table td { font-size: 13px; }
+}
