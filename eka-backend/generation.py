@@ -1,7 +1,6 @@
 """Structured Gemini calls with bounded model fallback and nonsecret diagnostics."""
 import json
 import os
-from google.genai import types
 
 DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 DEFAULT_FALLBACK = 'gemini-3.1-flash-lite'
@@ -20,6 +19,8 @@ def provider_reason(error):
         return 'provider_request_invalid'
     if isinstance(code, int) and code >= 500:
         return 'provider_unavailable'
+    if status == 'UNAVAILABLE':
+        return 'provider_unavailable'
     return 'provider_error'
 
 
@@ -29,6 +30,7 @@ def diagnostic(operation, error, model=None):
     payload = {'operation': operation, 'reason': provider_reason(error)}
     if isinstance(code, int):
         payload['http_status'] = code
+    model = getattr(error, '_eka_model_used', None) or model
     if model and isinstance(model, str) and len(model) <= 120:
         payload['model'] = model
     print(json.dumps(payload))
@@ -36,6 +38,7 @@ def diagnostic(operation, error, model=None):
 
 
 def generate_structured(client, prompt, schema, model=None):
+    from google.genai import types
     model = model or DEFAULT_MODEL
     fallback = os.getenv('GEMINI_FALLBACK_MODEL', DEFAULT_FALLBACK).strip()
     config = types.GenerateContentConfig(response_mime_type='application/json',
@@ -44,8 +47,22 @@ def generate_structured(client, prompt, schema, model=None):
     try:
         return client.models.generate_content(model=model, contents=prompt, config=config), model
     except Exception as error:
+        try:
+            error._eka_model_used = model
+        except Exception:
+            pass
         diagnostic('generation', error, model)
-        if provider_reason(error) != 'model_unavailable' or not fallback or fallback == model:
+        unavailable = getattr(error, 'code', None) in {404, 503} or getattr(error, 'status', None) in {'NOT_FOUND', 'UNAVAILABLE'}
+        if not unavailable or not fallback or fallback == model:
             raise
-    # Model unavailability only. Never work around quota, auth or invalid-schema failures.
-    return client.models.generate_content(model=fallback, contents=prompt, config=config), fallback
+    # One fallback for a missing model or unavailable provider capacity. Never
+    # switch models for quota/auth/schema errors or ambiguous network timeouts.
+    try:
+        return client.models.generate_content(model=fallback, contents=prompt, config=config), fallback
+    except Exception as error:
+        try:
+            error._eka_model_used = fallback
+        except Exception:
+            pass
+        diagnostic('generation_fallback', error, fallback)
+        raise

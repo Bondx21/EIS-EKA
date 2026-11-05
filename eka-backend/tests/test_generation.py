@@ -10,13 +10,14 @@ class ProviderFailure(Exception):
         super().__init__('private-provider-body-that-must-not-be-logged')
 
 
-def test_fallback_only_when_model_is_unavailable(monkeypatch):
+@pytest.mark.parametrize('code', [404, 503])
+def test_fallback_only_when_model_or_provider_capacity_is_unavailable(monkeypatch, code):
     monkeypatch.setenv('GEMINI_FALLBACK_MODEL', 'gemini-3.1-flash-lite')
     called = []
     def generate(**kwargs):
         called.append(kwargs)
         if len(called) == 1:
-            raise ProviderFailure(404)
+            raise ProviderFailure(code)
         return SimpleNamespace(text='{}')
     result, model = generate_structured(SimpleNamespace(models=SimpleNamespace(generate_content=generate)), 'fixture prompt', {'type': 'object'})
     assert model == 'gemini-3.1-flash-lite' and len(called) == 2
@@ -25,7 +26,7 @@ def test_fallback_only_when_model_is_unavailable(monkeypatch):
     assert called[0]['config'].http_options.retry_options.attempts == 1
 
 
-@pytest.mark.parametrize('code,reason', [(400, 'provider_request_invalid'), (403, 'provider_access_denied'), (429, 'quota_exhausted'), (503, 'provider_unavailable')])
+@pytest.mark.parametrize('code,reason', [(400, 'provider_request_invalid'), (403, 'provider_access_denied'), (429, 'quota_exhausted'), (500, 'provider_unavailable'), (504, 'provider_unavailable')])
 def test_provider_failures_do_not_switch_models_or_leak_bodies(code, reason, capsys):
     called = []
     def generate(**kwargs):
@@ -37,3 +38,21 @@ def test_provider_failures_do_not_switch_models_or_leak_bodies(code, reason, cap
     text = capsys.readouterr().out
     assert 'private-provider-body' not in text and 'private fixture query' not in text
     assert reason in text
+
+
+def test_failed_fallback_reports_the_actual_model_without_secrets(monkeypatch, capsys):
+    monkeypatch.setenv('GEMINI_FALLBACK_MODEL', 'gemini-3.1-flash-lite')
+    called = []
+    def generate(**kwargs):
+        called.append(kwargs['model'])
+        raise ProviderFailure(503)
+    with pytest.raises(ProviderFailure) as failure:
+        generate_structured(SimpleNamespace(models=SimpleNamespace(generate_content=generate)), 'private fixture prompt', {'type': 'object'})
+    diagnostic('generation_failed', failure.value, 'gemini-3.5-flash-lite')
+    assert called == ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+    output = capsys.readouterr().out
+    assert 'private-provider-body' not in output and 'private fixture prompt' not in output
+    import json
+    events = [json.loads(line) for line in output.splitlines()]
+    assert events[-1]['model'] == 'gemini-3.1-flash-lite'
+    assert events[-2]['operation'] == 'generation_fallback'

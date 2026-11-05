@@ -1,7 +1,9 @@
 """Offline Kaizen fixtures only: fabricated test numbers are never production data."""
 import copy
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,6 +15,7 @@ PRIVATE_TEXT = "PRIVATE-FIXTURE-SECRET: internal downtime record visible only to
 TOYOTA_MEASUREMENT = "Toyota operating margin 20 percent in calendar 2025 on a consolidated IFRS basis."
 FORD_MEASUREMENT = "Ford operating margin 15 percent in calendar 2025 on a consolidated IFRS basis."
 FORD_CONTEXT = "Ford manufactures motor vehicles and is a product-market comparator for Toyota."
+PROVIDER_SECRET = "PROVIDER-BODY-SECRET api_key=OFFLINE-CREDENTIAL"
 
 
 def sources():
@@ -89,6 +92,14 @@ class FakeClient:
         return reply
 
 
+class CodedProviderError(ValueError):
+    """Artificial SDK-shaped error, including a secret body that must not leak."""
+    def __init__(self, code=None, status=None):
+        super().__init__(PROVIDER_SECRET + " " + PRIVATE_TEXT)
+        self.code = code
+        self.status = status
+
+
 def fake_config(stage, timeout_ms):
     return {"stage": stage, "http_options": {"timeout": timeout_ms, "attempts": 1},
             "tools": ["google_search"] if stage == "research" else []}
@@ -150,6 +161,8 @@ class GroundingTests(unittest.TestCase):
             result = run_kaizen(client, sources(), chunks(), "Toyota Motor Corporation", "Improve quality")
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(result["refusal_reason"], "research_unavailable")
+        self.assertEqual(result["service_error"], "grounding_unavailable")
+        self.assertEqual(result["failure_stage"], "grounding")
         self.assertEqual(result["competitors"], [])
 
     def test_private_content_and_raw_history_do_not_reach_search(self):
@@ -181,6 +194,117 @@ class GroundingTests(unittest.TestCase):
                 self.assertEqual(result["refusal_reason"], reason)
                 self.assertFalse(result["grounded"])
                 self.assertEqual(result["charts"], [])
+
+
+class ProviderDiagnosticTests(unittest.TestCase):
+    def run_failure(self, replies):
+        client = FakeClient(replies)
+        logs = io.StringIO()
+        with patch("kaizen._generation_config", side_effect=fake_config), redirect_stdout(logs):
+            result = run_kaizen(client, sources(), chunks(), "Toyota Motor Corporation",
+                "PRIVATE-USER-QUESTION improve quality", [{"question": "PRIVATE-HISTORY-QUESTION"}])
+        self.assertFalse(result["grounded"])
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["charts"], [])
+        self.assertEqual(result["competitors"], [])
+        self.assertEqual(result["comparison"], [])
+        self.assertNotIn(PROVIDER_SECRET, json.dumps(result))
+        for secret in (PROVIDER_SECRET, PRIVATE_TEXT, "PRIVATE-USER-QUESTION", "PRIVATE-HISTORY-QUESTION"):
+            self.assertNotIn(secret, logs.getvalue())
+            self.assertNotIn(secret, result["executive_summary"])
+        records = [json.loads(line) for line in logs.getvalue().splitlines()]
+        self.assertEqual(len(records), 1)
+        return client, result, records[0]
+
+    def test_coded_provider_errors_retain_cause_and_call_stage(self):
+        cases = [(400, "provider_request_invalid", "invalid request"),
+                 (401, "provider_access_denied", "denied access"),
+                 (403, "provider_access_denied", "denied access"),
+                 (404, "model_unavailable", "model is unavailable"),
+                 (429, "quota_exhausted", "quota or rate limit"),
+                 (503, "provider_unavailable", "service or capacity")]
+        for stage in ("research", "analysis"):
+            for code, reason, explanation in cases:
+                with self.subTest(stage=stage, code=code):
+                    replies = ([research_response()] if stage == "analysis" else []) + [CodedProviderError(code)]
+                    client, result, log = self.run_failure(replies)
+                    self.assertEqual(len(client.calls), 2 if stage == "analysis" else 1)
+                    self.assertEqual(result["refusal_reason"], "research_unavailable")
+                    self.assertEqual(result["service_error"], reason)
+                    self.assertEqual(result["failure_stage"], stage)
+                    self.assertIn(explanation, result["executive_summary"])
+                    self.assertEqual(log, {"operation": f"kaizen_{stage}", "reason": reason,
+                        "http_status": code, "model": "gemini-3.5-flash-lite"})
+
+    def test_status_only_provider_errors_are_not_validation_failures(self):
+        cases = [("INVALID_ARGUMENT", "provider_request_invalid"),
+                 ("UNAUTHENTICATED", "provider_access_denied"),
+                 ("PERMISSION_DENIED", "provider_access_denied"),
+                 ("NOT_FOUND", "model_unavailable"),
+                 ("RESOURCE_EXHAUSTED", "quota_exhausted"),
+                 ("UNAVAILABLE", "provider_unavailable")]
+        for stage in ("research", "analysis"):
+            for status, reason in cases:
+                with self.subTest(stage=stage, status=status):
+                    replies = ([research_response()] if stage == "analysis" else []) + [CodedProviderError(status=status)]
+                    client, result, log = self.run_failure(replies)
+                    self.assertEqual(len(client.calls), 2 if stage == "analysis" else 1)
+                    self.assertEqual(result["service_error"], reason)
+                    self.assertEqual(result["failure_stage"], stage)
+                    self.assertEqual(log, {"operation": f"kaizen_{stage}", "reason": reason,
+                        "model": "gemini-3.5-flash-lite"})
+
+    def test_uncoded_provider_error_is_safe_and_does_not_retry(self):
+        client, result, log = self.run_failure([RuntimeError(PROVIDER_SECRET)])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(result["service_error"], "provider_error")
+        self.assertEqual(result["failure_stage"], "research")
+        self.assertEqual(log["operation"], "kaizen_research")
+
+    def test_timeouts_retain_research_or_analysis_stage(self):
+        for stage in ("research", "analysis"):
+            with self.subTest(stage=stage):
+                replies = ([research_response()] if stage == "analysis" else []) + [TimeoutError(PROVIDER_SECRET)]
+                client, result, log = self.run_failure(replies)
+                self.assertEqual(len(client.calls), 2 if stage == "analysis" else 1)
+                self.assertEqual(result["refusal_reason"], "research_timeout")
+                self.assertEqual(result["service_error"], "research_timeout")
+                self.assertEqual(result["failure_stage"], stage)
+                self.assertEqual(log["operation"], f"kaizen_{stage}")
+
+    def test_invalid_analysis_reports_validation_stage_without_body(self):
+        client, result, log = self.run_failure([research_response(), {"text": PROVIDER_SECRET}])
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(result["refusal_reason"], "invalid_research")
+        self.assertEqual(result["service_error"], "invalid_research")
+        self.assertEqual(result["failure_stage"], "validation")
+        self.assertEqual(log["operation"], "kaizen_validation")
+
+    def test_malformed_grounding_reports_grounding_stage(self):
+        client, result, log = self.run_failure([{"text": PROVIDER_SECRET, "candidates": 42}])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(result["service_error"], "invalid_research")
+        self.assertEqual(result["failure_stage"], "grounding")
+        self.assertEqual(log["operation"], "kaizen_grounding")
+
+    def test_total_budget_prevents_starting_analysis(self):
+        with patch("kaizen.time.monotonic", side_effect=[0, 105, 105]):
+            client, result, log = self.run_failure([research_response()])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(result["service_error"], "research_timeout")
+        self.assertEqual(result["failure_stage"], "analysis")
+        self.assertEqual(result["elapsed_ms"], 105_000)
+        self.assertEqual(log["operation"], "kaizen_analysis")
+
+    def test_success_returns_nullable_failure_fields(self):
+        client = FakeClient([research_response(), {"text": json.dumps(analysis())}])
+        logs = io.StringIO()
+        with patch("kaizen._generation_config", side_effect=fake_config), redirect_stdout(logs):
+            result = run_kaizen(client, sources(), chunks(), "Toyota Motor Corporation", "Improve quality")
+        self.assertEqual(result["status"], "ready")
+        self.assertIsNone(result["service_error"])
+        self.assertIsNone(result["failure_stage"])
+        self.assertEqual(logs.getvalue(), "")
 
 
 class ChartAndAnalysisTests(unittest.TestCase):

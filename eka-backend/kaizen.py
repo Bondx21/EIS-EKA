@@ -14,6 +14,8 @@ import time
 import unicodedata
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
+from generation import diagnostic
+
 MAX_SOURCES = 8
 MAX_PASSAGES = 16
 MAX_PASSAGE_CHARS = 950
@@ -82,7 +84,8 @@ def _base_response(company, question, profile=None):
     return {
         "status": "refused", "grounded": False, "question": _text(question, 2000),
         "company": company, "department_scope": None, "research_status": "unavailable",
-        "refusal_reason": None, "executive_summary": "", "executive_evidence_ids": [],
+        "refusal_reason": None, "service_error": None, "failure_stage": None,
+        "executive_summary": "", "executive_evidence_ids": [],
         "company_profile": profile or {"company": company, "source_count": 0,
             "public_reference_count": 0, "coverage": [], "known_facts": []},
         "competitors": [], "comparison": [], "improvements": [], "case_studies": [],
@@ -568,6 +571,20 @@ def validate_analysis(raw, context, web):
     return output
 
 
+def _provider_summary(reason, stage):
+    operation = {"research": "Public research", "analysis": "Structured Kaizen analysis",
+                 "grounding": "Public source grounding", "validation": "Kaizen evidence validation"}[stage]
+    explanation = {
+        "model_unavailable": "the configured model is unavailable. Ask the server administrator to check the model setting before retrying",
+        "quota_exhausted": "the provider quota or rate limit is exhausted. Retry after quota becomes available",
+        "provider_access_denied": "the provider denied access. Ask the server administrator to check credentials and model/search permissions",
+        "provider_request_invalid": "the provider rejected an invalid request. Ask the server administrator to check the provider configuration before retrying",
+        "provider_unavailable": "the provider service or capacity is temporarily unavailable. Retry later",
+        "provider_error": "a provider error prevented completion. Retry later or ask the server administrator to inspect the safe server diagnostics",
+    }[reason]
+    return f"{operation} could not complete because {explanation}. Competitor claims and charts were withheld."
+
+
 def run_kaizen(client, sources, chunks, company, question, conversation_context=None, model=DEFAULT_MODEL):
     start = time.monotonic()
     context = build_company_context(sources, chunks, company, question, conversation_context)
@@ -582,16 +599,22 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
         return output
     if client is None:
         output.update(status="error", refusal_reason="research_unavailable", research_status="disabled",
+            service_error="provider_not_configured", failure_stage="research",
             executive_summary="Internet-assisted Kaizen research is not configured on the server. No competitor analysis or numerical chart was generated.")
         return output
+    stage = "research"
     try:
         research = client.models.generate_content(model=model, contents=_research_prompt(context),
             config=_generation_config("research", CALL_MILLISECONDS))
+        stage = "grounding"
         web, queries = _web_evidence(research)
         if not web:
             output.update(status="error", refusal_reason="research_unavailable",
+                service_error="grounding_unavailable", failure_stage=stage,
                 executive_summary="Public research returned no usable provider-grounded HTTPS source evidence. Competitor claims and charts were withheld.")
+            output["elapsed_ms"] = round((time.monotonic() - start) * 1000)
             return output
+        stage = "analysis"
         remaining_ms = int((TOTAL_SECONDS - (time.monotonic() - start)) * 1000)
         if remaining_ms < 1000:
             raise TimeoutError("Kaizen research deadline")
@@ -599,19 +622,31 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
             config=_generation_config("analysis", min(CALL_MILLISECONDS, remaining_ms)))
         if time.monotonic() - start > TOTAL_SECONDS:
             raise TimeoutError("Kaizen total deadline")
+        stage = "validation"
         result = validate_analysis(_get(analysis, "text"), context, web)
         result["question"] = _text(question, 2000)
         result["research_queries"] = queries
         result["elapsed_ms"] = round((time.monotonic() - start) * 1000)
         return result
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
-        output.update(status="error", refusal_reason="invalid_research",
-            executive_summary="The generated research could not be validated. Unsupported comparisons and charts were withheld; retry the analysis.")
     except Exception as error:
+        # Log only the bounded operation, mapped reason, HTTP status, and model.
+        # Coded SDK errors can subclass validation errors; classify their code
+        # before treating an uncoded ValueError/TypeError as invalid research.
+        reason = diagnostic(f"kaizen_{stage}", error, model)
         name = type(error).__name__.casefold()
         timed_out = isinstance(error, TimeoutError) or "timeout" in name or time.monotonic() - start >= TOTAL_SECONDS
-        output.update(status="error", refusal_reason="research_timeout" if timed_out else "research_unavailable",
-            executive_summary="Kaizen research exceeded the server time limit. Retry when the provider is available; no incomplete charts were presented." if timed_out else
-                "Internet-assisted Kaizen research is temporarily unavailable. Company references remain accessible; no competitor facts or charts were invented.")
+        output.update(status="error", failure_stage=stage)
+        if reason != "provider_error":
+            output.update(refusal_reason="research_unavailable", service_error=reason,
+                executive_summary=_provider_summary(reason, stage))
+        elif timed_out:
+            output.update(refusal_reason="research_timeout", service_error="research_timeout",
+                executive_summary="Kaizen research exceeded the server time limit. Retry when the provider is available; no incomplete charts were presented.")
+        elif isinstance(error, (ValueError, TypeError, KeyError, json.JSONDecodeError)):
+            output.update(refusal_reason="invalid_research", service_error="invalid_research",
+                executive_summary="The generated research could not be validated. Unsupported comparisons and charts were withheld; retry the analysis.")
+        else:
+            output.update(refusal_reason="research_unavailable", service_error=reason,
+                executive_summary=_provider_summary(reason, stage))
     output["elapsed_ms"] = round((time.monotonic() - start) * 1000)
     return output
