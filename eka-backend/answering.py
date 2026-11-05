@@ -67,6 +67,11 @@ def validate_answer(raw, passages):
     supports = value.get('supports')
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000 or not isinstance(supports, list):
         raise ValueError('Invalid supported answer')
+    # Canonicalize grouped references so each source is checked and clickable.
+    answer = re.sub(r'\[(S\d+(?:\s*,\s*S\d+)+)\]',
+                    lambda match: ' '.join(f'[{part.strip()}]' for part in match.group(1).split(',')), answer)
+    if any(not re.fullmatch(r'\[S\d+\]', marker) for marker in re.findall(r'\[[^\]]*\bS\d+\b[^\]]*\]', answer)):
+        raise ValueError('Malformed source references')
     if re.search(r"couldn.t find (?:sufficient|enough)|cannot find sufficient|insufficient information", answer, re.I):
         return {'supported': False, 'answer': '', 'reason': 'insufficient_evidence'}
     valid = {f'S{index + 1}': item for index, item in enumerate(passages)}

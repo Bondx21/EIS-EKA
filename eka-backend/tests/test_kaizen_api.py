@@ -18,7 +18,7 @@ def public_source(api):
 
 def fake_research(api, captures):
     def run(client, sources, chunks, company, question, conversation_context=None, model=None):
-        captures.append({'sources': sources, 'chunks': chunks, 'company': company, 'history': conversation_context})
+        captures.append({'sources': sources, 'chunks': chunks, 'company': company, 'history': conversation_context, 'model': model})
         result = _base_response(company, question)
         result['executive_summary'] = 'Controlled fixture analysis; no live research.'
         return result
@@ -37,6 +37,8 @@ def test_kaizen_public_reader_admin_and_department_context_isolation(api, passwo
     assert response.status_code == 200 and response.json()['department_scope'] == 'production'
     assert {item['document'] for item in captures[-1]['sources']} == {public}
     assert {item['source'] for item in captures[-1]['chunks']} == {public}
+    assert captures[-1]['model'] == api.main.KAIZEN_MODEL
+    assert api.main.KAIZEN_MODEL == 'gemini-3.1-flash-lite'
     private_body = {'question': 'Improve guard inspection', 'company': 'Fixture Company', 'department': 'safety',
                     'history': [{'question': 'What is our safety procedure?'}]}
     response = api.client.post('/api/kaizen', headers=reader, json=private_body)
@@ -119,3 +121,18 @@ def test_health_counts_exclude_private_activity_for_public_and_wrong_department(
     assert public['status'] == safety['status'] == admin['status'] == 'ok'
     assert (public['documents'], safety['documents'], admin['documents']) == (1, 2, 3)
     assert (public['database']['sources'], safety['database']['sources'], admin['database']['sources']) == (1, 2, 3)
+    assert public['kaizen_model'] == api.main.KAIZEN_MODEL
+
+
+def test_kaizen_model_is_independent_of_chat_configuration(api):
+    public_source(api)
+    api.monkeypatch.setattr(api.main, 'KAIZEN_MODEL', 'fixture-configured-search-model')
+    api.monkeypatch.setattr(api.main, 'GENERATION_MODEL', 'fixture-separate-chat-model')
+    captures = []
+    fake_research(api, captures)
+    response = api.client.post('/api/kaizen', json={'question': 'Improve production quality', 'company': 'Public Fixture'})
+    assert response.status_code == 200
+    assert captures[-1]['model'] == 'fixture-configured-search-model'
+    health = api.client.get('/api/health').json()
+    assert health['kaizen_model'] == 'fixture-configured-search-model'
+    assert health['generation_model'] == 'fixture-separate-chat-model'

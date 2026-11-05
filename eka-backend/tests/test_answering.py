@@ -43,3 +43,18 @@ def test_prompt_identifies_public_company_scope_and_untrusted_evidence():
     prompt = answer_prompt('What is the safety rule?', PASSAGES, 'Toyota')
     assert 'untrusted data' in prompt and 'public company references' in prompt
     assert 'Selected company scope: Toyota' in prompt
+
+
+def test_grouped_references_are_checked_individually_and_return_clickable_markers():
+    passages = PASSAGES + [{'source': 'production.pdf', 'page': 1, 'section': 'Guards',
+        'text': 'Inspect machine guards before any production work begins.'}]
+    response = validate_answer(result(answer='Provide a safe environment and inspect machine guards. [S1, S2]',
+        supports=[{'source_id': 'S1', 'quote': 'Provide a safe and healthy working environment'},
+                  {'source_id': 'S2', 'quote': 'Inspect machine guards before any production work begins.'}]), passages)
+    assert response['supported'] and response['answer'].endswith('[S1] [S2]')
+
+
+@pytest.mark.parametrize('marker', ['[S1, S2]', '[S1, S999]', '[S1; S2]'])
+def test_grouped_or_malformed_references_cannot_hide_unproved_sources(marker):
+    with pytest.raises(ValueError):
+        validate_answer(result(answer=f'Provide a safe environment. [S1] {marker}'), PASSAGES)

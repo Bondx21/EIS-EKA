@@ -22,7 +22,7 @@ MAX_PASSAGE_CHARS = 950
 MAX_WEB_SOURCES = 12
 TOTAL_SECONDS = 105
 CALL_MILLISECONDS = 50_000
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 THEMES = {
     "quality": ("quality", "defect", "yield", "rework"),
     "safety": ("safety", "injury", "ergonomic", "ppe"),

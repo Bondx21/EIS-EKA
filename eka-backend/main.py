@@ -29,7 +29,7 @@ from retrieval import normalise, split_passages, hybrid_rank, source_questions, 
 from answering import ANSWER_SCHEMA, answer_prompt, validate_answer
 from departments import DEPARTMENTS, normalize_department, normalize_departments, accessible_source
 from generation import DEFAULT_MODEL, generate_structured, diagnostic, provider_reason
-from kaizen import run_kaizen
+from kaizen import run_kaizen, DEFAULT_MODEL as DEFAULT_KAIZEN_MODEL
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent
@@ -50,6 +50,7 @@ MAX_SOURCE_CHUNKS = 500
 EMBEDDING_MODEL = os.getenv("EIS_EMBEDDING_MODEL", "gemini-embedding-001")
 EMBEDDING_DIM = int(os.getenv("EIS_EMBEDDING_DIM", "768"))
 GENERATION_MODEL = os.getenv("GEMINI_GENERATION_MODEL", DEFAULT_MODEL)
+KAIZEN_MODEL = os.getenv('GEMINI_KAIZEN_MODEL', DEFAULT_KAIZEN_MODEL).strip() or DEFAULT_KAIZEN_MODEL
 MIN_SCORE = float(os.getenv("EIS_MIN_RELEVANCE", "0.45"))
 TOP_K = int(os.getenv("EIS_TOP_K", "5"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -505,7 +506,7 @@ def health(principal=Depends(require_knowledge_access)):
     indexed = [item for item in catalogue if compatible and item["status"] == "indexed"]
     return {"status": "ok" if compatible else "index_pending",
             "indexed_sections": sum(item['sections'] for item in indexed) if compatible else 0,
-            "documents": len(indexed), "embedding_model": EMBEDDING_MODEL, "generation_model": GENERATION_MODEL,
+            "documents": len(indexed), "embedding_model": EMBEDDING_MODEL, "generation_model": GENERATION_MODEL, 'kaizen_model': KAIZEN_MODEL,
             "database": {"engine": "sqlite", "sources": len(catalogue)},
             "corpus_types": sorted({item["corpus_type"] for item in catalogue})}
 
@@ -611,13 +612,13 @@ def kaizen(req: KaizenRequest, principal=Depends(require_knowledge_access)):
     # Unknown/inaccessible companies get the same refusal. No hidden names,
     # excerpts, registry differences or provider requests reveal private sources.
     if not catalogue:
-        result = run_kaizen(None, [], [], company, req.question, history, GENERATION_MODEL)
+        result = run_kaizen(None, [], [], company, req.question, history, KAIZEN_MODEL)
         result['department_scope'] = department
         return result
     try:
         snapshot_chunks, _ = index_snapshot()
     except Exception:
-        result = run_kaizen(None, catalogue, [], company, req.question, history, GENERATION_MODEL)
+        result = run_kaizen(None, catalogue, [], company, req.question, history, KAIZEN_MODEL)
         result.update(status='error', refusal_reason='index_unavailable', department_scope=department,
                       executive_summary='The accessible company sources are saved, but their search index is not ready. Retry after indexing is available.')
         return result
@@ -626,14 +627,14 @@ def kaizen(req: KaizenRequest, principal=Depends(require_knowledge_access)):
                      and accessible_source(item, principal, department)
                      and (item.get('company') or '').casefold() == company.casefold()]
     if not scoped_chunks or client is None:
-        result = run_kaizen(None, catalogue, scoped_chunks, company, req.question, history, GENERATION_MODEL)
+        result = run_kaizen(None, catalogue, scoped_chunks, company, req.question, history, KAIZEN_MODEL)
         result['department_scope'] = department
         return result
     if not KAIZEN_CONCURRENCY.acquire(blocking=False):
         raise HTTPException(429, 'Two research analyses are already running. Wait and retry.', headers={'Retry-After': '30'})
     try:
         require_kaizen_budget(principal)
-        result = run_kaizen(client, catalogue, scoped_chunks, company, req.question, history, GENERATION_MODEL)
+        result = run_kaizen(client, catalogue, scoped_chunks, company, req.question, history, KAIZEN_MODEL)
         result['department_scope'] = department
         return result
     finally:

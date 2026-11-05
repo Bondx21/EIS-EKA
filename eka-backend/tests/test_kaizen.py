@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from kaizen import build_company_context, run_kaizen, sanitize_source_url, validate_analysis, validate_charts, _web_evidence
+from kaizen import DEFAULT_MODEL, build_company_context, run_kaizen, sanitize_source_url, validate_analysis, validate_charts, _web_evidence
 
 
 LOCAL_TEXT = "Toyota uses jidoka and Just-in-Time as production-system pillars. This public reference does not report private operating KPIs."
@@ -234,7 +234,7 @@ class ProviderDiagnosticTests(unittest.TestCase):
                     self.assertEqual(result["failure_stage"], stage)
                     self.assertIn(explanation, result["executive_summary"])
                     self.assertEqual(log, {"operation": f"kaizen_{stage}", "reason": reason,
-                        "http_status": code, "model": "gemini-3.5-flash-lite"})
+                        "http_status": code, "model": DEFAULT_MODEL})
 
     def test_status_only_provider_errors_are_not_validation_failures(self):
         cases = [("INVALID_ARGUMENT", "provider_request_invalid"),
@@ -252,7 +252,7 @@ class ProviderDiagnosticTests(unittest.TestCase):
                     self.assertEqual(result["service_error"], reason)
                     self.assertEqual(result["failure_stage"], stage)
                     self.assertEqual(log, {"operation": f"kaizen_{stage}", "reason": reason,
-                        "model": "gemini-3.5-flash-lite"})
+                        "model": DEFAULT_MODEL})
 
     def test_uncoded_provider_error_is_safe_and_does_not_retry(self):
         client, result, log = self.run_failure([RuntimeError(PROVIDER_SECRET)])

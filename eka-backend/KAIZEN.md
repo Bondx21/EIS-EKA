@@ -8,12 +8,14 @@ The API integration owns authentication, department selection, request validatio
 
 ```python
 run_kaizen(client, sources, chunks, company, question,
-           conversation_context=None, model="gemini-3.5-flash-lite")
+           conversation_context=None, model="gemini-3.1-flash-lite")
 ```
 
 `sources` contains actual source metadata: `document`, `title`, `company`, `source_url`, `published_at`, `corpus_type`, `visibility`, and department metadata. `chunks` contains `source`/`document`, `company`, `text`, `page`, and related source metadata. Source-record objects or dictionaries are accepted. Prior context consists of at most four **questions only**; prior generated answers are not treated as evidence. The module does not load a broader store, inspect credentials, import `main`, or widen access.
 
 The caller integrates `POST /api/kaizen` with a request containing `question`, `company`, optional `department`, and `history: [{question}]`. It may set the returned `department_scope` to the authorized chosen department. Run this synchronous provider work in FastAPI's threadpool. A route-level rate limit and concurrency guard bound repeated requests; do not automatically retry generic provider failures.
+
+`GEMINI_KAIZEN_MODEL` is an independent server setting, default `gemini-3.1-flash-lite`, a stable model supporting Google Search grounding and structured outputs. The application passes this setting to both Kaizen stages, including safe refusal paths, and reports it as `kaizen_model` in `/api/health`. Ordinary chat generation settings are separate. Changing this explicit configuration does not add quota retries or automatic model switching inside Kaizen.
 
 Every response contains `status`, `grounded`, `question`, `company`, `department_scope`, `research_status`, `refusal_reason`, nullable `service_error` and `failure_stage`, `executive_summary`, `executive_evidence_ids`, `company_profile`, and the arrays `competitors`, `comparison`, `improvements`, `case_studies`, `charts`, `unavailable_metrics`, `limitations`, and `evidence`.
 

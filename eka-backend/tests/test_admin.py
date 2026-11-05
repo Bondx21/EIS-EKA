@@ -38,6 +38,7 @@ def api(tmp_path, monkeypatch, password_hash):
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
     monkeypatch.setenv("ADMIN_API_KEY", "test-legacy-key")
     monkeypatch.setenv('READER_ACCOUNTS_JSON', '[]')
+    monkeypatch.setenv('GEMINI_KAIZEN_MODEL', 'gemini-3.1-flash-lite')
     (tmp_path / "documents").mkdir()
     import main
     main = importlib.reload(main)
