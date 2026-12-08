@@ -14,7 +14,9 @@ import time
 import unicodedata
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
+from answering import support_examples
 from generation import diagnostic
+from retrieval import tokens
 
 MAX_SOURCES = 8
 MAX_PASSAGES = 16
@@ -708,6 +710,7 @@ def _provider_summary(reason, stage):
     operation = {"research": "Public research", "analysis": "Structured Kaizen analysis",
                  "grounding": "Public source grounding", "validation": "Kaizen evidence validation"}[stage]
     explanation = {
+        "provider_not_configured": "the server has no generation provider configured",
         "model_unavailable": "the configured model is unavailable. Ask the server administrator to check the model setting before retrying",
         "quota_exhausted": "the provider quota or rate limit is exhausted. Retry after quota becomes available",
         "provider_access_denied": "the provider denied access. Ask the server administrator to check credentials and model/search permissions",
@@ -716,6 +719,38 @@ def _provider_summary(reason, stage):
         "provider_error": "a provider error prevented completion. Retry later or ask the server administrator to inspect the safe server diagnostics",
     }[reason]
     return f"{operation} could not complete because {explanation}. Competitor claims and charts were withheld."
+
+
+def _with_local_baseline(output):
+    """Publish only complete, literal sentences from the already-scoped local evidence."""
+    question = output["question"]
+    wanted = set(tokens(question)) - {"improve", "improvement", "company", "research", "analysis"}
+    candidates = []
+    for item in output["evidence"]:
+        if item["label"] != "company_reference":
+            continue
+        for option in support_examples(question, [{"text": item["quote"]}]):
+            quote = option["quote"]
+            if not 35 <= len(quote) < 500 or not quote.endswith((".", "!", "?")):
+                continue
+            if re.search(r'https?://|\[[A-Z]\d|\b(?:table of contents|source type|publication date|retrieved)\b', quote, re.I):
+                continue
+            relevance = len(wanted.intersection(tokens(quote)))
+            candidates.append((relevance, item, quote))
+    documents = set()
+    facts = []
+    for _, item, quote in sorted(candidates, key=lambda row: -row[0]):
+        if item["document"] in documents:
+            continue
+        documents.add(item["document"])
+        facts.append({"text": '“' + quote + '”', "evidence_ids": [item["id"]]})
+        if len(facts) == 3:
+            break
+    if facts:
+        output["company_profile"]["known_facts"] = facts
+        output["executive_summary"] += " The documented baseline below quotes the available company sources."
+        output["limitations"].append("These local excerpts describe documented practices. External comparisons and improvement outcomes could not be verified.")
+    return output
 
 
 def run_kaizen(client, sources, chunks, company, question, conversation_context=None, model=DEFAULT_MODEL, research_mode='google_search'):
@@ -735,7 +770,7 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
         output.update(status="error", refusal_reason="research_unavailable", research_status="disabled",
             service_error="provider_not_configured", failure_stage="research",
             executive_summary="Internet-assisted Kaizen research is not configured on the server. No competitor analysis or numerical chart was generated.")
-        return output
+        return _with_local_baseline(output)
     stage = "research"
     research_limits = []
     try:
@@ -746,7 +781,7 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
             if not research.get('company_identity_verified') or not research.get('research_sources'):
                 output.update(status='error', refusal_reason='research_unavailable', service_error=research.get('service_error') or 'public_company_unverified', failure_stage='research',
                     executive_summary='Public encyclopedia research could not verify usable sources for this company. No competitor claims or charts were generated.', limitations=research_limits)
-                return output
+                return _with_local_baseline(output)
             web, queries = research['research_sources'], []
         elif research_mode == 'google_search':
             research = client.models.generate_content(model=model, contents=_research_prompt(context),
@@ -756,13 +791,13 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
         else:
             output.update(status='error', refusal_reason='research_unavailable', service_error='research_configuration_invalid', failure_stage='research',
                 executive_summary='The server research-source setting is invalid. An administrator must select a supported research provider.')
-            return output
+            return _with_local_baseline(output)
         if not web:
             output.update(status="error", refusal_reason="research_unavailable",
                 service_error="grounding_unavailable", failure_stage=stage,
                 executive_summary="Public research returned no usable provider-grounded HTTPS source evidence. Competitor claims and charts were withheld.")
             output["elapsed_ms"] = round((time.monotonic() - start) * 1000)
-            return output
+            return _with_local_baseline(output)
         stage = "analysis"
         reserve = 5 if research_mode == 'wikimedia' else 0
         remaining_ms = int((TOTAL_SECONDS - reserve - (time.monotonic() - start)) * 1000)
@@ -803,4 +838,4 @@ def run_kaizen(client, sources, chunks, company, question, conversation_context=
             output.update(refusal_reason="research_unavailable", service_error=reason,
                 executive_summary=_provider_summary(reason, stage))
     output["elapsed_ms"] = round((time.monotonic() - start) * 1000)
-    return output
+    return _with_local_baseline(output)

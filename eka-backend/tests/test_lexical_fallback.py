@@ -56,7 +56,7 @@ def test_startup_quota_keeps_actual_public_chat_catalogue_and_health_usable(api,
     assert calls == ['RETRIEVAL_DOCUMENT']
     assert all('PRIVATE-FINANCE-CONTENT' not in prompt and 'OTHER-PRIVATE-COMPANY-CONTENT' not in prompt for prompt in captures)
     health = api.client.get('/api/health').json()
-    assert health['status'] == 'index_pending'
+    assert health['status'] == 'ok' and health['embedding_status'] == 'pending'
     assert health['indexed_sections'] == health['documents'] == 0
     assert health['retrieval_mode'] == 'lexical' and health['searchable_sections'] == health['searchable_documents'] == 1
     assert health['index_service_error'] == 'quota_exhausted'

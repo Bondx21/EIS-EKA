@@ -144,7 +144,7 @@ def test_text_index_list_and_reload(api):
     with TestClient(api.main.app) as restarted:
         # Public health excludes private activity while reporting index readiness.
         assert restarted.get("/api/health").json()["indexed_sections"] == 0
-        assert restarted.get("/api/health").json()["status"] == 'ok'
+        assert restarted.get("/api/health").json()["retrieval_mode"] == 'unavailable'
         assert api.main.chunks[0]["text"].startswith("Workers must wear")
         assert restarted.get("/api/admin/session", headers=api.auth).status_code == 401
 
@@ -341,10 +341,12 @@ def test_catalogue_reports_pending_sources_without_gemini(api):
     assert body["catalogue"][0]["source_url"] == record.source_url
     assert "content" not in body["catalogue"][0]
     health = api.client.get("/api/health").json()
-    assert health["status"] == "index_pending" and health["documents"] == health["indexed_sections"] == 0
+    assert health["status"] == "ok" and health["documents"] == health["indexed_sections"] == 0
+    assert health['embedding_status'] == 'not_configured'
     assert health['retrieval_mode'] == 'lexical' and health['searchable_documents'] == 1
     response = api.client.post("/api/chat", json={"question": "What is Toyota production?"}).json()
-    assert response["grounded"] is False and response["refusal_reason"] == "generation_error"
+    assert response["grounded"] is False and response["refusal_reason"] == "insufficient_evidence"
+    assert response["recovery_reason"] == "provider_not_configured"
     assert response['retrieval_mode'] == 'lexical'
     assert response["sources"][0]['document'] == record.document
 

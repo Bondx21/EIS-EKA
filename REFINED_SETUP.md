@@ -26,25 +26,19 @@ The supplied `eka-backend/data/eka.sqlite3` contains the four real source record
 
 ## Local setup
 
-Keep the extracted `eka-backend/`, `eka-frontend/`, and `eka-company-sources/` folders together.
-
-In the backend:
+From the extracted project root, install the backend dependencies and start the dashboard and API together:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe setup_admin.py
+.\.venv\Scripts\python.exe -m pip install -r eka-backend/requirements.txt
+.\.venv\Scripts\python.exe run_local.py
 ```
 
-Copy `.env.example` to `.env`. Set your existing `GEMINI_API_KEY` and the generated admin ID/password hash. Defaults point to the local SQLite database and companion source manifest. `EKA_IMPORT_LEGACY=0` keeps previous dummy PDF files outside the new database. Set it to 1 and choose `EIS_DOCS_DIR` only if you want to migrate your existing PDFs/managed text. Arbitrary root text files and credential files are excluded.
+Open <http://127.0.0.1:8000/>. The launcher uses the supplied dashboard build and connects it to the same local backend. Use `--port 8786` if port 8000 is occupied. The ZIP keeps the frontend in `eka-animated-frontend/eka-frontend/`. The deployment repository keeps it in `eka-frontend/`. The launcher supports both layouts.
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1
-```
+Keyword search and cited excerpts work with the supplied sources on first launch. Health reports `status=ok` when those sources are searchable. It reports vector counts and `embedding_status` separately. When Gemini is available, background indexing can add semantic retrieval and the service can generate document-based answers. During a provider outage, chat can quote a verified answer, show related passages, or explain a gap in the available documents. Kaizen retains cited local evidence and reports external research availability separately.
 
-Wait for real embeddings to complete. If the key/provider is unavailable, the catalogue still shows stored sources as pending and `/api/health` reports `index_pending`; no successful index is invented.
-
-Run the frontend with Node22+ using `npm install` and `npm run dev`. Set its API URL in Settings to `http://127.0.0.1:8000`. The supplied backend allows the usual localhost/127.0.0.1 Vite origins. Passwords and hashes belong only in backend configuration; browser tokens stay in memory.
+For local Gemini generation and full Kaizen research, copy `eka-backend/.env.example` to `eka-backend/.env` and set a working server-side `GEMINI_API_KEY`. To enable admin access, run `.\.venv\Scripts\python.exe eka-backend/setup_admin.py` and set the generated configuration in that file. Existing SQLite sources remain in place. Frontend development uses Node 22+ and `npm run dev` from the frontend directory. Its Settings screen accepts the local API URL for separate development servers.
 
 ## Render and Cloudflare deployment
 

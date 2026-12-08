@@ -66,6 +66,12 @@ describe('admin transport and validation',()=>{
     await expect(addText(base,'token','title','x'.repeat(200_001))).rejects.toThrow(/200,000/)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+  it('recognizes keyword-searchable text and PDFs when semantic indexing is unavailable',async()=>{
+    const searchable = { ...indexed, status: 'searchable', indexed_sections: 0 }
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => json(searchable)))
+    await expect(addText(base, 'token', 'Procedure', 'An official procedure with sufficient information.')).resolves.toEqual(searchable)
+    await expect(uploadPdf(base, 'token', new File(['%PDF-test'], 'procedure.pdf'))).resolves.toEqual(searchable)
+  })
   it('preserves HTTP401 for session invalidation and HTTP409 for duplicate guidance',async()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({},401)))
     await expect(addText(base,'token','title','Official information long enough to index.')).rejects.toMatchObject({status:401,uncertain:false})

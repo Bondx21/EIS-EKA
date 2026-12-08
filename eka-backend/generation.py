@@ -6,9 +6,27 @@ DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 DEFAULT_FALLBACK = 'gemini-3.1-flash-lite'
 
 
+class ProviderNotConfigured(RuntimeError):
+    """Local document search is available without a generation credential."""
+
+
 def provider_reason(error):
+    if isinstance(error, ProviderNotConfigured):
+        return 'provider_not_configured'
     code = getattr(error, 'code', None)
     status = getattr(error, 'status', None)
+    # Google can return 400 for an expired or restricted key as well as for
+    # an invalid request. Inspect only its structured reason, never log the body.
+    if code == 400:
+        details = getattr(error, 'details', None)
+        if isinstance(details, dict):
+            details = details.get('error', details)
+            details = details.get('details', []) if isinstance(details, dict) else []
+        if isinstance(details, list) and any(
+            isinstance(item, dict) and str(item.get('reason', '')).startswith('API_KEY_')
+            for item in details
+        ):
+            return 'provider_access_denied'
     if code == 404 or status == 'NOT_FOUND':
         return 'model_unavailable'
     if code == 429 or status == 'RESOURCE_EXHAUSTED':

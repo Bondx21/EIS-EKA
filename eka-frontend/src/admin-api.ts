@@ -4,7 +4,7 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024
 export const MAX_SOURCE_TEXT = 200_000
 export interface AdminSession { access_token: string; token_type: 'bearer'; expires_at: string; username: string }
 export interface AdminIdentity { username: string; expires_at: string }
-export interface IngestionResult { status: 'indexed'; document: string; indexed_sections: number; documents: number; added_sections: number }
+export interface IngestionResult { status: 'indexed' | 'searchable'; document: string; indexed_sections: number; documents: number; added_sections: number }
 export interface SourceClassification {company?:string;department_ids:string[];visibility:'public'|'private';title?:string}
 
 export class AdminError extends Error {
@@ -84,8 +84,8 @@ export async function logoutAdmin(base: string, token: string): Promise<void> {
 
 function ingestion(value: unknown): IngestionResult {
   const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
-  if (!isRecord(value) || value.status !== 'indexed' || typeof value.document !== 'string' || !value.document.trim() || !count(value.indexed_sections) || !count(value.documents) || !count(value.added_sections) || (value.added_sections as number) < 1) {
-    throw new AdminError('The server did not confirm successful indexing. Refresh the source catalogue before retrying.', undefined, true)
+  if (!isRecord(value) || (value.status !== 'indexed' && value.status !== 'searchable') || typeof value.document !== 'string' || !value.document.trim() || !count(value.indexed_sections) || !count(value.documents) || !count(value.added_sections) || (value.added_sections as number) < 1) {
+    throw new AdminError('The server did not confirm that the source is searchable. Refresh the source catalogue before retrying.', undefined, true)
   }
   return value as unknown as IngestionResult
 }

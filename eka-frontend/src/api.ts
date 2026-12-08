@@ -39,6 +39,7 @@ export interface Health {
   embedding_model: string
   generation_model: string
   retrieval_mode?: 'hybrid' | 'lexical' | 'unavailable'
+  embedding_status?: 'ready' | 'pending' | 'not_configured'
   searchable_sections?: number
   searchable_documents?: number
 }
@@ -66,8 +67,14 @@ export function normalizeBase(value: string): string {
   return url.href.replace(/\/+$/, '')
 }
 
-const environmentBase = (): string => {
+export const environmentBase = (): string => {
   try {
+    const location = globalThis.window?.location
+    if (location && ['http:', 'https:'].includes(location.protocol)
+      && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+      && document.head.querySelector('meta[name="eka-api"][content="same-origin"]')) {
+      return location.origin
+    }
     const value = import.meta.env.VITE_API_BASE_URL
     return typeof value === 'string' && value.trim() ? normalizeBase(value) : DEFAULT_API
   } catch { return DEFAULT_API }
@@ -160,6 +167,7 @@ export function parseHealth(value: unknown): Health {
     generation_model: textOrNull(value.generation_model) ?? 'Not reported',
   }
   if (value.retrieval_mode === 'hybrid' || value.retrieval_mode === 'lexical' || value.retrieval_mode === 'unavailable') parsed.retrieval_mode = value.retrieval_mode
+  if (value.embedding_status === 'ready' || value.embedding_status === 'pending' || value.embedding_status === 'not_configured') parsed.embedding_status = value.embedding_status
   if (count(value.searchable_sections)) parsed.searchable_sections = value.searchable_sections
   if (count(value.searchable_documents)) parsed.searchable_documents = value.searchable_documents
   return parsed

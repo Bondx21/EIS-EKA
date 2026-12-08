@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, DEFAULT_API, fetchHealth, getBase, normalizeBase, setBase } from './api'
+import { ApiError, environmentBase, fetchHealth, getBase, normalizeBase, resetBase, setBase } from './api'
 import { loadHistory, remove, saveHistory, uid, upsert, type Convo } from './history'
 import { useTheme } from './hooks/useTheme'
 import { useAdminSession } from './hooks/useAdminSession'
@@ -47,7 +47,8 @@ export default function App() {
   const unauthorized=(usedToken:string)=>{admin.unauthorized(usedToken);reader.unauthorized(usedToken)}
   const departments=useDepartments(apiBase,token,unauthorized)
   const previousPrincipal=useRef(token)
-  const [health,setHealth] = useState<HealthState>({state:'idle'})
+  const [reading,setHealth] = useState<HealthState & { accessSessionId: string }>({state:'idle', accessSessionId})
+  const health: HealthState = reading.accessSessionId === accessSessionId ? reading : {state:'idle'}
   const healthRequest = useRef<AbortController|null>(null)
   const healthGeneration = useRef(0)
   const historyRef = useRef(history)
@@ -67,18 +68,19 @@ export default function App() {
     healthRequest.current?.abort()
     const controller = new AbortController()
     healthRequest.current = controller
-    setHealth({state:'checking',base})
+    const setReading = (next: HealthState) => setHealth({ ...next, accessSessionId })
+    setReading({state:'checking',base})
     const waking = setTimeout(()=>{if(id===healthGeneration.current)setHealth(h=>({...h,waking:true}))},12000)
     try {
-      const data = await fetchHealth(base,{signal:controller.signal})
+      const data = await fetchHealth(base,{signal:controller.signal, token: base === apiBase ? token : undefined})
       if(id!==healthGeneration.current)return
       const reachable=['ok','index_pending'].includes(data.status)
-      setHealth({state:reachable?'ok':'error',data,at:Date.now(),base,error:reachable?undefined:`The API reports status “${data.status}”.`})
+      setReading({state:reachable?'ok':'error',data,at:Date.now(),base,error:reachable?undefined:`The API reports status “${data.status}”.`})
     } catch(error) {
       if(id!==healthGeneration.current || controller.signal.aborted)return
-      setHealth({state:'error',at:Date.now(),base,error:error instanceof ApiError?error.message:'The connection could not be checked. Please retry.'})
+      setReading({state:'error',at:Date.now(),base,error:error instanceof ApiError?error.message:'The connection could not be checked. Please retry.'})
     } finally {clearTimeout(waking)}
-  },[])
+  },[accessSessionId,apiBase,token])
   useEffect(()=>{void check(apiBase);return()=>{healthGeneration.current++;healthRequest.current?.abort()}},[apiBase,check])
   useEffect(()=>()=>{clearTimeout(toastTimer.current)},[])
   useEffect(()=>{const change=()=>setView(getView());window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change)},[])
@@ -138,14 +140,14 @@ export default function App() {
     if(busyRef.current){toast('Wait for the current answer before clearing history.');return}
     setConfirm({title:'Clear all answer history?',description:'All saved conversations and their local metrics will be removed from this browser. Backend records are unaffected.',action:()=>{const saved=saveList([]);setConvo(blank());if(saved)toast('History cleared in this browser.')}})
   }
-  const saveApi=(value:string)=>{
+  const saveApi=(value?:string)=>{
     if(busyRef.current){toast('Wait for the current answer before changing the API URL.');return}
     try {
-      const base=normalizeBase(value)
-      const saved=setBase(base)
+      const base=value === undefined ? environmentBase() : normalizeBase(value)
+      const saved=value === undefined ? resetBase() : setBase(base)
       if(base===apiBase)void check(base)
       setApiBase(base)
-      toast(saved?'API URL saved. Checking the connection…':'API URL updated for this session. Browser storage is unavailable.')
+      toast(saved ? (value === undefined ? 'Default API restored. Checking the connection…' : 'API URL saved. Checking the connection…') : 'API URL updated for this session. Browser storage is unavailable.')
     }catch(error){toast(error instanceof Error?error.message:'Could not save the API URL.')}
   }
   const connected=health.state==='ok'&&health.base===apiBase
@@ -176,7 +178,7 @@ export default function App() {
         {view==='history'&&<HistoryView history={visibleHistory} onReopen={openConversation} onDelete={onDelete} onClear={onClear}/>}
         {view==='access'&&<AccessView admin={admin} reader={reader} departments={departments} openLibrary={()=>go('library')}/>}
         {view==='analytics'&&<AnalyticsView health={health} history={visibleHistory} refresh={()=>void check(apiBase)}/>}
-        {view==='settings'&&<SettingsView apiBase={apiBase} health={health} onSave={saveApi} onReset={()=>saveApi(DEFAULT_API)} onTest={base=>void check(base)} toast={toast}/>}
+        {view==='settings'&&<SettingsView apiBase={apiBase} health={health} onSave={saveApi} onReset={()=>saveApi()} onTest={base=>void check(base)} toast={toast}/>}
         {view!=='ask'&&<footer className="page-footer"><span><Icon name="shield" size={13}/>{view==='kaizen'?'Company evidence and cited public research.':'Answers are limited to accessible company documents.'}</span><span>Check critical safety guidance against the official procedure.</span></footer>}
       </main>
     </div>

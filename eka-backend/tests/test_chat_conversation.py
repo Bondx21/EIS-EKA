@@ -144,3 +144,18 @@ def test_planner_quota_error_does_not_make_another_generation_attempt(api):
     data = api.client.post('/api/chat', json={'question': 'water conservation'}).json()
     assert not data['grounded'] and data['service_error'] == 'quota_exhausted'
     assert data['refusal_reason'] == 'generation_error' and 'PRIVATE-SENTINEL' not in json.dumps(data)
+
+
+def test_no_key_uses_the_document_for_a_question_and_repeat(api):
+    passage = 'Just-in-Time synchronizes production so only what is needed is made when it is needed.'
+    register(api, 'production.txt', passage)
+    api.monkeypatch.setattr(api.main, 'client', None)
+    question = 'What is Just-in-Time?'
+    for body in ({'question': question}, {'question': 'repeat that', 'history': [{'question': question}]}):
+        response = api.client.post('/api/chat', json=body)
+        assert response.status_code == 200
+        answer = response.json()
+        assert answer['grounded'] and answer['answer_method'] == 'source_excerpt'
+        assert passage in answer['answer'] and '[S1]' in answer['answer']
+        assert answer['recovery_reason'] == 'provider_not_configured'
+        assert answer['model_used'] is None

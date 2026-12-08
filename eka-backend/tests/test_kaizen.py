@@ -34,6 +34,21 @@ def context():
     return build_company_context(sources(), chunks(), "Toyota Motor Corporation", "Improve quality")
 
 
+def test_unavailable_external_kaizen_still_shows_an_exact_authorized_baseline():
+    result = run_kaizen(None, sources()[:1], chunks(), "Toyota Motor Corporation", "Improve production quality")
+    assert result["service_error"] == "provider_not_configured"
+    assert result["research_status"] == "disabled" and result["status"] == "error"
+    assert not result["grounded"] and result["failure_stage"] == "research"
+    facts = result["company_profile"]["known_facts"]
+    assert len(facts) == 1
+    fact = facts[0]
+    reference = next(record for record in result["evidence"] if record["id"] == fact["evidence_ids"][0])
+    assert reference["document"] == "public.txt" and fact["text"].strip('“”') in reference["quote"]
+    assert "PRIVATE-FIXTURE-SECRET" not in json.dumps(result)
+    assert "baseline" in result["executive_summary"] and result["limitations"]
+    assert all(not result[key] for key in ("case_studies", "competitors", "comparison", "improvements", "charts"))
+
+
 def research_response():
     return {"text": "Offline grounding fixture", "candidates": [{"grounding_metadata": {
         "grounding_chunks": [

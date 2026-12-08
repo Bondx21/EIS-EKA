@@ -21,10 +21,14 @@ administrator. It must not be presented as a company's private policy database.
 
 An indexed source is committed with its source bytes, chunks, vectors and audit
 event in one transaction. Failed vector validation or any transaction error rolls
-the entire write back. A registered import can have `pending` status; it becomes
-indexed only after embedding and index replacement succeed. Changing the embedding
-model/dimensions invalidates the cached snapshot; the API rebuilds from stored
-source bytes. Original PDFs/owned text imports and the old index can be migrated
+the entire transaction back. When the provider is unavailable, an upload can
+commit its validated bytes and audit record together. Its passages become searchable
+through BM25 and retain the source's visibility and department restrictions. A
+successful vector build upgrades the catalogue status to `indexed`. A changed
+embedding model or dimension invalidates the cached snapshot. The worker rebuilds
+from the stored bytes and verifies source names and digests again before committing.
+If an upload changes the source set during the build, the worker retries with the
+updated source set. Original PDFs/owned text imports and the old index can be migrated
 without making unrelated files in the backend folder eligible for retrieval.
 
 Audit records contain time, actor, event code, outcome, document name and approved
@@ -50,7 +54,7 @@ database file by itself while omitting its WAL.
 
 ## Database API
 
-- `store_source_unindexed(source, actor)`: register source bytes with `pending` status.
+- `store_source_unindexed(source, actor)` registers source bytes for lexical retrieval and marks the full-corpus vector snapshot pending.
 - `append_source(source, chunks, vectors, model, dim, actor)`: atomic indexed source.
 - `replace_snapshot(sources, chunks, vectors, model, dim, actor)`: atomic import/migration.
 - `replace_index(chunks, vectors, model, dim, actor)`: re-embed existing stored sources.

@@ -322,11 +322,7 @@ class KnowledgeStore:
             return self._counts(connection)
 
     def store_source_unindexed(self, source, actor: str | None = None):
-        """Register bytes for import; deliberately invalidates the cached index.
-
-        This is not an indexed-success operation. On the next request the caller
-        must rebuild from load_sources() before returning a confirmed answer.
-        """
+        """Commit searchable source bytes and invalidate the full-corpus vector snapshot."""
         source = _source(source)
         with self._transaction() as connection:
             self._insert_source(connection, source)
@@ -351,7 +347,7 @@ class KnowledgeStore:
             self._audit(connection, "index.replaced", actor, "success", details={"source_count": len(sources), "sections": len(chunks)})
             return self._counts(connection)
 
-    def replace_index(self, chunks, vectors, model: str, dim: int, actor: str | None = None):
+    def replace_index(self, chunks, vectors, model: str, dim: int, actor: str | None = None, *, expected_sources=None):
         """Re-embed the authoritative stored sources without changing their bytes."""
         chunks = list(chunks)
         model = _text(model, 200, "embedding model")
@@ -359,6 +355,10 @@ class KnowledgeStore:
             raise ValueError("Embedding model is required")
         packed = _vectors(vectors, dim)
         with self._transaction() as connection:
+            if expected_sources is not None:
+                current = {row['document']: row['sha256'] for row in connection.execute('SELECT document,sha256 FROM sources')}
+                if current != expected_sources:
+                    raise IndexConfigurationError("Sources changed during embedding. Retry using the current source set.")
             connection.execute("DELETE FROM chunks")
             self._insert_chunks(connection, chunks, packed, model, dim)
             self._state(connection, model, dim)
@@ -377,6 +377,8 @@ class KnowledgeStore:
             try:
                 state = connection.execute("SELECT model,dimensions FROM index_state WHERE singleton=1").fetchone()
                 if state is None or state["model"] != model or state["dimensions"] != dim:
+                    return None
+                if connection.execute("SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.source_id=s.id) LIMIT 1").fetchone():
                     return None
                 rows = connection.execute("""SELECT c.*,s.document,s.title,s.company,s.source_url,s.published_at,s.retrieved_at,s.corpus_type,s.department_ids,s.visibility,
                     v.model,v.dimensions,v.embedding FROM chunks c JOIN sources s ON s.id=c.source_id

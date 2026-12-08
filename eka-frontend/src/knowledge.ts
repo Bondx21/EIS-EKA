@@ -1,3 +1,14 @@
+import type { Health } from './api'
+
+export function lexicalSearchNote(health?: Health): string | undefined {
+  if (health?.retrieval_mode !== 'lexical' || (health.searchable_sections ?? 0) < 1) return
+  if (health.embedding_status === 'not_configured') return 'Keyword search is available. Semantic indexing is not configured.'
+  if (health.embedding_status === 'pending' || (!health.embedding_status && health.status === 'index_pending')) {
+    return 'Keyword search is available. Semantic indexing is pending.'
+  }
+  return 'Keyword search is available.'
+}
+
 export function corpusLabel(kind?: string | null): string {
   const labels: Record<string, string> = {
     public_company_reference: 'Public company reference',

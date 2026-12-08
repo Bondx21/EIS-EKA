@@ -68,3 +68,11 @@ def test_request_budget_limits_both_attempts(monkeypatch):
         return SimpleNamespace(text='{}')
     generate_structured(SimpleNamespace(models=SimpleNamespace(generate_content=generate)), 'prompt', {'type': 'object'}, timeout_ms=20000)
     assert timeouts == [20000, 20000]
+
+
+def test_google_key_error_is_distinguished_from_a_bad_generation_request():
+    error = ProviderFailure(400)
+    error.details = {'error': {'details': [{'reason': 'API_KEY_INVALID'}]}}
+    assert provider_reason(error) == 'provider_access_denied'
+    error.details = {'error': {'details': [{'field': 'generationConfig'}]}}
+    assert provider_reason(error) == 'provider_request_invalid'

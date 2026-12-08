@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { lexicalSearchNote } from './knowledge'
 import { API_STORAGE_KEY, ApiError, DEFAULT_API, askQuestion, fetchDocumentList, fetchHealth, getBase, normalizeBase, parseChat, parseHealth, resetBase, setBase } from './api'
 
 const health = { status: 'ok', documents: 2, indexed_sections: 10, embedding_model: 'embedding', generation_model: 'generation' }
@@ -16,6 +17,29 @@ describe('API configuration', () => {
     expect(getBase()).toBe('https://example.com/proxy')
     expect(resetBase()).toBe(true)
     expect(getBase()).toBe(DEFAULT_API)
+  })
+  it.each([
+    ['http://localhost:8123', true],
+    ['https://127.0.0.1:8123', true],
+    ['http://[::1]:8123', true],
+    ['https://dashboard.example.test', false],
+    ['file:///local/eka', false],
+  ])('uses a local launcher at %s only when the page identifies itself', (address, supported) => {
+    const location = new URL(address as string)
+    vi.stubGlobal('window', { location })
+    expect(getBase()).toBe(DEFAULT_API)
+    const marker = document.createElement('meta')
+    marker.name = 'eka-api'
+    marker.content = 'same-origin'
+    document.head.append(marker)
+    try {
+      const expected = supported ? location.origin : DEFAULT_API
+      expect(getBase()).toBe(expected)
+      setBase('https://saved.example.test')
+      expect(getBase()).toBe('https://saved.example.test')
+      resetBase()
+      expect(getBase()).toBe(expected)
+    } finally { marker.remove() }
   })
   it.each(['file:///local', 'javascript:alert(1)', 'https://user:password@example.com', 'https://example.com?credential=example', 'https://example.com/#private', 'not a url'])('rejects unsafe base input %s', value => {
     expect(() => normalizeBase(value)).toThrow(ApiError)
@@ -74,6 +98,16 @@ describe('response validation', () => {
     expect(() => parseHealth({ ...health, documents: null })).toThrow(ApiError)
     expect(() => parseHealth({ ...health, indexed_sections: -1 })).toThrow(ApiError)
     expect(() => parseHealth({ ...health, documents: 1.5 })).toThrow(ApiError)
+  })
+  it('shows searchable documents independently of their semantic index', () => {
+    const lexical = { ...health, documents: 0, indexed_sections: 0, retrieval_mode: 'lexical', searchable_documents: 4, searchable_sections: 96 }
+    const result = parseHealth({ ...lexical, embedding_status: 'not_configured' })
+    expect(result).toMatchObject({ documents: 0, indexed_sections: 0, searchable_documents: 4, searchable_sections: 96 })
+    expect(lexicalSearchNote(result)).toBe('Keyword search is available. Semantic indexing is not configured.')
+    expect(lexicalSearchNote(parseHealth({ ...lexical, embedding_status: 'pending' }))).toBe('Keyword search is available. Semantic indexing is pending.')
+    expect(lexicalSearchNote(parseHealth({ ...lexical, status: 'index_pending' }))).toBe('Keyword search is available. Semantic indexing is pending.')
+    expect(lexicalSearchNote(parseHealth({ ...lexical, searchable_sections: 0 }))).toBeUndefined()
+    expect(lexicalSearchNote(parseHealth(health))).toBeUndefined()
   })
 })
 
